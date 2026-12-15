@@ -1,0 +1,88 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/Sus-Nexus07/Paysplit/backend/internal/config"
+	httpapi "github.com/Sus-Nexus07/Paysplit/backend/internal/http"
+	"github.com/Sus-Nexus07/Paysplit/backend/internal/repository"
+	"github.com/Sus-Nexus07/Paysplit/backend/internal/service"
+)
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+	}))
+
+	cfg, err := config.Load()
+	if err != nil {
+		logger.Error("failed to load configuration", "error", err)
+		os.Exit(1)
+	}
+
+	var payCycleSvc *service.PayCycleService
+	if cfg.DatabaseURL != "" {
+		pool, err := repository.NewPostgresPool(context.Background(), cfg.DatabaseURL)
+		if err != nil {
+			logger.Error("failed to connect to PostgreSQL", "error", err)
+			os.Exit(1)
+		}
+		defer pool.Close()
+
+		store := repository.NewPostgresStore(pool)
+		payCycleSvc = service.NewPayCycleService(store)
+		logger.Info("connected to PostgreSQL database pool")
+	} else {
+		if cfg.AppEnv == "production" {
+			logger.Error("DATABASE_URL is required in production")
+			os.Exit(1)
+		}
+		logger.Warn("DATABASE_URL is not set; starting API without PostgreSQL persistence")
+	}
+
+	router := httpapi.NewRouter(cfg, logger, payCycleSvc)
+
+	srv := &http.Server{
+		Addr:              ":" + cfg.Port,
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		logger.Info("starting paysplit api server", "port", cfg.Port, "env", cfg.AppEnv)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			logger.Error("server exited with error", "error", err)
+			os.Exit(1)
+		}
+	case sig := <-stop:
+		logger.Info("shutting down server", "signal", sig.String())
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(ctx); err != nil {
+			logger.Error("graceful shutdown failed", "error", err)
+			os.Exit(1)
+		}
+	}
+}

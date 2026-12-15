@@ -1,0 +1,392 @@
+package repository
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/Sus-Nexus07/Paysplit/backend/internal/domain"
+)
+
+// MemoryStore is a concurrency-safe, transactional in-memory PaySplitStore for unit and concurrency tests.
+// On transaction error, all mutations within WithTx are rolled back atomically.
+type MemoryStore struct {
+	mu    sync.Mutex
+	state memoryState
+}
+
+type memoryState struct {
+	profiles         map[string]domain.Profile
+	wallets          map[string]domain.Wallet
+	beneficiaries    map[string]domain.Beneficiary
+	splitRules       map[string]domain.SplitRule
+	incomingPayments map[string]domain.IncomingPayment
+	payCycles        map[string]domain.PayCycle
+	ledgerAccounts   map[string]domain.LedgerAccount
+	ledgerTxs        map[string]domain.LedgerTransaction
+	transfers        map[string]domain.Transfer
+	notifications    []domain.Notification
+	auditLogs        []domain.AuditLog
+}
+
+func NewMemoryStore() *MemoryStore {
+	return &MemoryStore{
+		state: newMemoryState(),
+	}
+}
+
+func newMemoryState() memoryState {
+	return memoryState{
+		profiles:         make(map[string]domain.Profile),
+		wallets:          make(map[string]domain.Wallet),
+		beneficiaries:    make(map[string]domain.Beneficiary),
+		splitRules:       make(map[string]domain.SplitRule),
+		incomingPayments: make(map[string]domain.IncomingPayment),
+		payCycles:        make(map[string]domain.PayCycle),
+		ledgerAccounts:   make(map[string]domain.LedgerAccount),
+		ledgerTxs:        make(map[string]domain.LedgerTransaction),
+		transfers:        make(map[string]domain.Transfer),
+	}
+}
+
+func (s memoryState) clone() memoryState {
+	c := newMemoryState()
+	for k, v := range s.profiles {
+		c.profiles[k] = v
+	}
+	for k, v := range s.wallets {
+		c.wallets[k] = v
+	}
+	for k, v := range s.beneficiaries {
+		c.beneficiaries[k] = v
+	}
+	for k, v := range s.splitRules {
+		c.splitRules[k] = v
+	}
+	for k, v := range s.incomingPayments {
+		c.incomingPayments[k] = v
+	}
+	for k, v := range s.payCycles {
+		c.payCycles[k] = v
+	}
+	for k, v := range s.ledgerAccounts {
+		c.ledgerAccounts[k] = v
+	}
+	for k, v := range s.ledgerTxs {
+		entriesCopy := make([]domain.LedgerEntry, len(v.Entries))
+		copy(entriesCopy, v.Entries)
+		v.Entries = entriesCopy
+		c.ledgerTxs[k] = v
+	}
+	for k, v := range s.transfers {
+		c.transfers[k] = v
+	}
+	c.notifications = append([]domain.Notification(nil), s.notifications...)
+	c.auditLogs = append([]domain.AuditLog(nil), s.auditLogs...)
+	return c
+}
+
+func (m *MemoryStore) SeedProfile(p domain.Profile) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.state.profiles[p.ID] = p
+}
+
+func (m *MemoryStore) SeedBeneficiary(b domain.Beneficiary) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.state.beneficiaries[b.ID] = b
+}
+
+func (m *MemoryStore) SeedSplitRule(r domain.SplitRule) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.state.splitRules[r.ID] = r
+}
+
+func (m *MemoryStore) SeedIncomingPayment(p domain.IncomingPayment) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.state.incomingPayments[p.ID] = p
+}
+
+func (m *MemoryStore) SnapshotLedgerTransactions() []domain.LedgerTransaction {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]domain.LedgerTransaction, 0, len(m.state.ledgerTxs))
+	for _, tx := range m.state.ledgerTxs {
+		out = append(out, tx)
+	}
+	return out
+}
+
+func (m *MemoryStore) SnapshotTransfers() []domain.Transfer {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]domain.Transfer, 0, len(m.state.transfers))
+	for _, tr := range m.state.transfers {
+		out = append(out, tr)
+	}
+	return out
+}
+
+func (m *MemoryStore) SnapshotWallets(userID string) map[domain.WalletType]domain.Wallet {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[domain.WalletType]domain.Wallet)
+	for _, w := range m.state.wallets {
+		if w.UserID == userID {
+			out[w.WalletType] = w
+		}
+	}
+	return out
+}
+
+func (m *MemoryStore) SnapshotNotifications(userID string) []domain.Notification {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []domain.Notification
+	for _, n := range m.state.notifications {
+		if n.UserID == userID {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// WithTx executes fn against a cloned state snapshot and commits only if fn returns nil.
+func (m *MemoryStore) WithTx(_ context.Context, fn func(tx TxStore) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	tx := &memoryTx{state: m.state.clone()}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	m.state = tx.state
+	return nil
+}
+
+type memoryTx struct {
+	state memoryState
+}
+
+func (t *memoryTx) GetProfile(_ context.Context, userID string) (domain.Profile, error) {
+	p, ok := t.state.profiles[userID]
+	if !ok {
+		return domain.Profile{}, domain.ErrNotFound
+	}
+	return p, nil
+}
+
+func (t *memoryTx) GetOrCreateWallet(_ context.Context, userID string, walletType domain.WalletType) (domain.Wallet, error) {
+	key := userID + ":" + string(walletType)
+	if w, ok := t.state.wallets[key]; ok {
+		return w, nil
+	}
+	now := time.Now().UTC()
+	w := domain.Wallet{
+		ID:         newID("wal"),
+		UserID:     userID,
+		WalletType: walletType,
+		Currency:   "NGN",
+		CreatedAt:  now,
+		UpdatedAt:  now,
+	}
+	t.state.wallets[key] = w
+	return w, nil
+}
+
+func (t *memoryTx) UpdateWalletBalances(_ context.Context, wallet domain.Wallet) error {
+	if wallet.AvailableKobo < 0 || wallet.ReservedKobo < 0 {
+		return fmt.Errorf("%w: wallet balance cannot be negative", domain.ErrInsufficientFunds)
+	}
+	key := wallet.UserID + ":" + string(wallet.WalletType)
+	wallet.UpdatedAt = time.Now().UTC()
+	t.state.wallets[key] = wallet
+	return nil
+}
+
+func (t *memoryTx) ListActiveSplitRules(_ context.Context, userID string) ([]domain.SplitRule, error) {
+	var rules []domain.SplitRule
+	for _, r := range t.state.splitRules {
+		if r.UserID == userID && r.IsActive {
+			rules = append(rules, r)
+		}
+	}
+	return rules, nil
+}
+
+func (t *memoryTx) GetIncomingPayment(_ context.Context, userID, incomingPaymentID string) (domain.IncomingPayment, error) {
+	p, ok := t.state.incomingPayments[incomingPaymentID]
+	if !ok || p.UserID != userID {
+		return domain.IncomingPayment{}, domain.ErrNotFound
+	}
+	return p, nil
+}
+
+func (t *memoryTx) SaveIncomingPayment(_ context.Context, payment domain.IncomingPayment) error {
+	for _, existing := range t.state.incomingPayments {
+		if existing.ID != payment.ID && existing.Provider == payment.Provider && existing.ProviderReference == payment.ProviderReference {
+			return fmt.Errorf("%w: duplicate provider_reference %s", domain.ErrDuplicateEvent, payment.ProviderReference)
+		}
+	}
+	t.state.incomingPayments[payment.ID] = payment
+	return nil
+}
+
+func (t *memoryTx) GetPayCycleByIncomingPayment(_ context.Context, incomingPaymentID string) (domain.PayCycle, error) {
+	for _, c := range t.state.payCycles {
+		if c.IncomingPaymentID == incomingPaymentID {
+			return c, nil
+		}
+	}
+	return domain.PayCycle{}, domain.ErrNotFound
+}
+
+func (t *memoryTx) GetPayCycleByIdempotencyKey(_ context.Context, idempotencyKey string) (domain.PayCycle, error) {
+	for _, c := range t.state.payCycles {
+		if c.IdempotencyKey == idempotencyKey {
+			return c, nil
+		}
+	}
+	return domain.PayCycle{}, domain.ErrNotFound
+}
+
+func (t *memoryTx) CreatePayCycle(_ context.Context, cycle domain.PayCycle) error {
+	for _, existing := range t.state.payCycles {
+		if existing.IncomingPaymentID == cycle.IncomingPaymentID || existing.IdempotencyKey == cycle.IdempotencyKey {
+			return fmt.Errorf("%w: duplicate pay cycle", domain.ErrDuplicateEvent)
+		}
+	}
+	t.state.payCycles[cycle.ID] = cycle
+	return nil
+}
+
+func (t *memoryTx) UpdatePayCycle(_ context.Context, cycle domain.PayCycle) error {
+	if _, ok := t.state.payCycles[cycle.ID]; !ok {
+		return domain.ErrNotFound
+	}
+	t.state.payCycles[cycle.ID] = cycle
+	return nil
+}
+
+func (t *memoryTx) GetOrCreateLedgerAccount(_ context.Context, userID string, accountType domain.LedgerAccountType) (domain.LedgerAccount, error) {
+	key := userID + ":" + string(accountType)
+	if acc, ok := t.state.ledgerAccounts[key]; ok {
+		return acc, nil
+	}
+	acc := domain.LedgerAccount{
+		ID:          newID("lacc"),
+		UserID:      userID,
+		AccountType: accountType,
+		Name:        string(accountType),
+		Currency:    "NGN",
+		CreatedAt:   time.Now().UTC(),
+	}
+	t.state.ledgerAccounts[key] = acc
+	return acc, nil
+}
+
+func (t *memoryTx) GetLedgerTransactionByIdempotencyKey(_ context.Context, idempotencyKey string) (domain.LedgerTransaction, error) {
+	for _, tx := range t.state.ledgerTxs {
+		if tx.IdempotencyKey == idempotencyKey {
+			return tx, nil
+		}
+	}
+	return domain.LedgerTransaction{}, domain.ErrNotFound
+}
+
+func (t *memoryTx) PostLedgerTransaction(_ context.Context, tx domain.LedgerTransaction) error {
+	if err := tx.Validate(); err != nil {
+		return err
+	}
+	for _, existing := range t.state.ledgerTxs {
+		if existing.IdempotencyKey == tx.IdempotencyKey {
+			return fmt.Errorf("%w: duplicate ledger idempotency_key", domain.ErrDuplicateEvent)
+		}
+	}
+	if tx.ID == "" {
+		tx.ID = newID("ltx")
+	}
+	if tx.CreatedAt.IsZero() {
+		tx.CreatedAt = time.Now().UTC()
+	}
+	for i := range tx.Entries {
+		if tx.Entries[i].ID == "" {
+			tx.Entries[i].ID = newID("le")
+		}
+		tx.Entries[i].TransactionID = tx.ID
+		if tx.Entries[i].CreatedAt.IsZero() {
+			tx.Entries[i].CreatedAt = tx.CreatedAt
+		}
+	}
+	t.state.ledgerTxs[tx.ID] = tx
+	return nil
+}
+
+func (t *memoryTx) GetTransfer(_ context.Context, transferID string) (domain.Transfer, error) {
+	tr, ok := t.state.transfers[transferID]
+	if !ok {
+		return domain.Transfer{}, domain.ErrNotFound
+	}
+	return tr, nil
+}
+
+func (t *memoryTx) GetTransferByIdempotencyKey(_ context.Context, idempotencyKey string) (domain.Transfer, error) {
+	for _, tr := range t.state.transfers {
+		if tr.IdempotencyKey == idempotencyKey {
+			return tr, nil
+		}
+	}
+	return domain.Transfer{}, domain.ErrNotFound
+}
+
+func (t *memoryTx) CreateTransfer(_ context.Context, transfer domain.Transfer) error {
+	for _, existing := range t.state.transfers {
+		if existing.IdempotencyKey == transfer.IdempotencyKey {
+			return fmt.Errorf("%w: duplicate transfer idempotency_key", domain.ErrDuplicateEvent)
+		}
+		if existing.PayCycleID == transfer.PayCycleID && existing.BeneficiaryID == transfer.BeneficiaryID && existing.SplitRuleID == transfer.SplitRuleID {
+			return fmt.Errorf("%w: duplicate transfer for pay_cycle/beneficiary/rule", domain.ErrDuplicateEvent)
+		}
+	}
+	t.state.transfers[transfer.ID] = transfer
+	return nil
+}
+
+func (t *memoryTx) UpdateTransfer(_ context.Context, transfer domain.Transfer) error {
+	if _, ok := t.state.transfers[transfer.ID]; !ok {
+		return domain.ErrNotFound
+	}
+	transfer.UpdatedAt = time.Now().UTC()
+	t.state.transfers[transfer.ID] = transfer
+	return nil
+}
+
+func (t *memoryTx) CreateNotification(_ context.Context, n domain.Notification) error {
+	if n.ID == "" {
+		n.ID = newID("notif")
+	}
+	if n.CreatedAt.IsZero() {
+		n.CreatedAt = time.Now().UTC()
+	}
+	t.state.notifications = append(t.state.notifications, n)
+	return nil
+}
+
+func (t *memoryTx) CreateAuditLog(_ context.Context, log domain.AuditLog) error {
+	if log.ID == "" {
+		log.ID = newID("audit")
+	}
+	if log.CreatedAt.IsZero() {
+		log.CreatedAt = time.Now().UTC()
+	}
+	t.state.auditLogs = append(t.state.auditLogs, log)
+	return nil
+}
+
+func newID(_ string) string {
+	return NewUUID()
+}
