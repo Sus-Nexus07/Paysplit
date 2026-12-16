@@ -310,3 +310,47 @@ type AdminPlatformStats struct {
 	UnverifiedUsers          int
 	TotalConfirmedSalaryKobo Kobo
 }
+
+// PayCyclePayment links a pay_cycle (automatic or multi-payment manual Run Now)
+// to each originating incoming_payment and the amount evaluated from it.
+type PayCyclePayment struct {
+	ID                string
+	PayCycleID        string
+	IncomingPaymentID string
+	UserID            string
+	AmountKobo        Kobo
+	CreatedAt         time.Time
+}
+
+// IdempotencyRecord stores a persisted HTTP idempotency response keyed by
+// (UserID, Endpoint, Key) with a SHA-256 hash of the request payload.
+type IdempotencyRecord struct {
+	ID           string
+	UserID       string
+	Endpoint     string
+	Key          string
+	RequestHash  string
+	StatusCode   int
+	ResponseBody []byte
+	CreatedAt    time.Time
+}
+
+// ReconciliationFinding describes a mismatch between ledger-derived balances and stored wallet projections.
+type ReconciliationFinding struct {
+	UserID         string `json:"user_id"`
+	WalletID       string `json:"wallet_id,omitempty"`
+	WalletType     string `json:"wallet_type"`
+	Field          string `json:"field"`
+	LedgerKobo     Kobo   `json:"ledger_kobo"`
+	ProjectedKobo  Kobo   `json:"projected_kobo"`
+	DifferenceKobo Kobo   `json:"difference_kobo"`
+}
+
+// ReconciliationReport summarizes a full ledger-to-projection reconciliation pass.
+type ReconciliationReport struct {
+	CheckedUsers      int                     `json:"checked_users"`
+	CheckedWallets    int                     `json:"checked_wallets"`
+	UnbalancedTxCount int                     `json:"unbalanced_transactions"`
+	MismatchCount     int                     `json:"mismatch_count"`
+	Findings          []ReconciliationFinding `json:"findings"`
+}

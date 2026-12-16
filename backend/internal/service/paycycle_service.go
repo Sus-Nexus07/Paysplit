@@ -109,10 +109,6 @@ func (s *PayCycleService) ProcessIncomingSalary(ctx context.Context, in ProcessS
 		if err != nil {
 			return err
 		}
-		savingsAcc, err := tx.GetOrCreateLedgerAccount(ctx, in.UserID, domain.LedgerUserSavings)
-		if err != nil {
-			return err
-		}
 
 		rules, err := tx.ListActiveSplitRules(ctx, in.UserID)
 		if err != nil {
@@ -136,6 +132,14 @@ func (s *PayCycleService) ProcessIncomingSalary(ctx context.Context, in ProcessS
 			CreatedAt:         now,
 		}
 		if err := tx.CreatePayCycle(ctx, cycle); err != nil {
+			return err
+		}
+		if err := tx.CreatePayCyclePayments(ctx, []domain.PayCyclePayment{{
+			PayCycleID:        cycle.ID,
+			IncomingPaymentID: payment.ID,
+			UserID:            in.UserID,
+			AmountKobo:        payment.AmountKobo,
+		}}); err != nil {
 			return err
 		}
 
@@ -186,6 +190,11 @@ func (s *PayCycleService) ProcessIncomingSalary(ctx context.Context, in ProcessS
 					return err
 				}
 
+				walletLedgerAcc, err := tx.GetOrCreateWalletLedgerAccount(ctx, in.UserID, destWallet.ID)
+				if err != nil {
+					return err
+				}
+
 				if err := tx.PostLedgerTransaction(ctx, domain.LedgerTransaction{
 					UserID:         in.UserID,
 					PayCycleID:     cycle.ID,
@@ -194,7 +203,7 @@ func (s *PayCycleService) ProcessIncomingSalary(ctx context.Context, in ProcessS
 					Reference:      cycle.ID,
 					Entries: []domain.LedgerEntry{
 						{LedgerAccountID: mainAvailAcc.ID, EntryType: domain.EntryDebit, AmountKobo: alloc.AmountKobo},
-						{LedgerAccountID: savingsAcc.ID, EntryType: domain.EntryCredit, AmountKobo: alloc.AmountKobo},
+						{LedgerAccountID: walletLedgerAcc.ID, EntryType: domain.EntryCredit, AmountKobo: alloc.AmountKobo},
 					},
 					CreatedAt: now,
 				}); err != nil {

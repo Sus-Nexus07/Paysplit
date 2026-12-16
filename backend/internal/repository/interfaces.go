@@ -76,13 +76,21 @@ type TxStore interface {
 	CreatePayCycle(ctx context.Context, cycle domain.PayCycle) error
 	UpdatePayCycle(ctx context.Context, cycle domain.PayCycle) error
 	CreatePayCycleAllocations(ctx context.Context, allocs []domain.PayCycleAllocation) error
+	CreatePayCyclePayments(ctx context.Context, links []domain.PayCyclePayment) error
+	ListPayCyclePayments(ctx context.Context, userID, cycleID string) ([]domain.PayCyclePayment, error)
 	ListPayCycles(ctx context.Context, userID string, limit, offset int) ([]domain.PayCycle, error)
 	GetPayCycleByID(ctx context.Context, userID, cycleID string) (domain.PayCycle, error)
 	ListPayCycleAllocations(ctx context.Context, userID, cycleID string) ([]domain.PayCycleAllocation, error)
 
 	GetOrCreateLedgerAccount(ctx context.Context, userID string, accountType domain.LedgerAccountType) (domain.LedgerAccount, error)
+	GetOrCreateWalletLedgerAccount(ctx context.Context, userID, walletID string) (domain.LedgerAccount, error)
 	GetLedgerTransactionByIdempotencyKey(ctx context.Context, idempotencyKey string) (domain.LedgerTransaction, error)
 	PostLedgerTransaction(ctx context.Context, tx domain.LedgerTransaction) error
+	ReconcileLedger(ctx context.Context) (domain.ReconciliationReport, error)
+
+	AcquireIdempotencyLock(ctx context.Context, userID, endpoint, key string) error
+	GetIdempotencyRecord(ctx context.Context, userID, endpoint, key string) (domain.IdempotencyRecord, error)
+	SaveIdempotencyRecord(ctx context.Context, rec domain.IdempotencyRecord) error
 
 	GetTransfer(ctx context.Context, transferID string) (domain.Transfer, error)
 	GetTransferByIdempotencyKey(ctx context.Context, idempotencyKey string) (domain.Transfer, error)

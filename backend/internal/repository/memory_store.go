@@ -24,9 +24,11 @@ type memoryState struct {
 	splitRules         map[string]domain.SplitRule
 	incomingPayments   map[string]domain.IncomingPayment
 	payCycles          map[string]domain.PayCycle
+	payCyclePayments   []domain.PayCyclePayment
 	cycleAllocations   []domain.PayCycleAllocation
 	ledgerAccounts     map[string]domain.LedgerAccount
 	ledgerTxs          map[string]domain.LedgerTransaction
+	idempotencyRecords map[string]domain.IdempotencyRecord
 	transfers          map[string]domain.Transfer
 	notifications      []domain.Notification
 	notifPrefs         map[string]domain.NotificationPreferences
@@ -50,6 +52,7 @@ func newMemoryState() memoryState {
 		payCycles:          make(map[string]domain.PayCycle),
 		ledgerAccounts:     make(map[string]domain.LedgerAccount),
 		ledgerTxs:          make(map[string]domain.LedgerTransaction),
+		idempotencyRecords: make(map[string]domain.IdempotencyRecord),
 		transfers:          make(map[string]domain.Transfer),
 		notifPrefs:         make(map[string]domain.NotificationPreferences),
 	}
@@ -93,6 +96,12 @@ func (s memoryState) clone() memoryState {
 	for k, v := range s.notifPrefs {
 		c.notifPrefs[k] = v
 	}
+	for k, v := range s.idempotencyRecords {
+		bodyCopy := append([]byte(nil), v.ResponseBody...)
+		v.ResponseBody = bodyCopy
+		c.idempotencyRecords[k] = v
+	}
+	c.payCyclePayments = append([]domain.PayCyclePayment(nil), s.payCyclePayments...)
 	c.cycleAllocations = append([]domain.PayCycleAllocation(nil), s.cycleAllocations...)
 	c.notifications = append([]domain.Notification(nil), s.notifications...)
 	c.auditLogs = append([]domain.AuditLog(nil), s.auditLogs...)
@@ -342,6 +351,24 @@ func (t *memoryTx) GetOrCreateLedgerAccount(_ context.Context, userID string, ac
 		UserID:      userID,
 		AccountType: accountType,
 		Name:        string(accountType),
+		Currency:    "NGN",
+		CreatedAt:   time.Now().UTC(),
+	}
+	t.state.ledgerAccounts[key] = acc
+	return acc, nil
+}
+
+func (t *memoryTx) GetOrCreateWalletLedgerAccount(_ context.Context, userID, walletID string) (domain.LedgerAccount, error) {
+	key := "wallet:" + walletID
+	if acc, ok := t.state.ledgerAccounts[key]; ok {
+		return acc, nil
+	}
+	acc := domain.LedgerAccount{
+		ID:          newID("lacc"),
+		UserID:      userID,
+		WalletID:    walletID,
+		AccountType: domain.LedgerUserSavings,
+		Name:        "wallet:" + walletID,
 		Currency:    "NGN",
 		CreatedAt:   time.Now().UTC(),
 	}

@@ -25,6 +25,7 @@ const (
 type LedgerAccount struct {
 	ID          string
 	UserID      string
+	WalletID    string
 	AccountType LedgerAccountType
 	Name        string
 	Currency    string

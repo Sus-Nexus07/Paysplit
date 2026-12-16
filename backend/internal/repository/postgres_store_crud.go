@@ -896,3 +896,165 @@ func (t *postgresTx) AdminListSalaryTransactions(ctx context.Context, filter Adm
 	}
 	return out, total, mapPGError(rows.Err())
 }
+
+func (t *postgresTx) CreatePayCyclePayments(ctx context.Context, links []domain.PayCyclePayment) error {
+	for _, l := range links {
+		id := l.ID
+		if id == "" {
+			id = NewUUID()
+		}
+		_, err := t.tx.Exec(ctx, `
+			INSERT INTO pay_cycle_payments (id, pay_cycle_id, incoming_payment_id, user_id, amount_kobo)
+			VALUES ($1, $2, $3, $4, $5)
+		`, id, l.PayCycleID, l.IncomingPaymentID, l.UserID, int64(l.AmountKobo))
+		if err != nil {
+			return mapPGError(err)
+		}
+	}
+	return nil
+}
+
+func (t *postgresTx) ListPayCyclePayments(ctx context.Context, userID, cycleID string) ([]domain.PayCyclePayment, error) {
+	rows, err := t.tx.Query(ctx, `
+		SELECT id, pay_cycle_id, incoming_payment_id, user_id, amount_kobo, created_at
+		FROM pay_cycle_payments
+		WHERE user_id = $1 AND pay_cycle_id = $2
+		ORDER BY created_at ASC, id ASC
+	`, userID, cycleID)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	defer rows.Close()
+
+	var out []domain.PayCyclePayment
+	for rows.Next() {
+		var l domain.PayCyclePayment
+		var amt int64
+		if err := rows.Scan(&l.ID, &l.PayCycleID, &l.IncomingPaymentID, &l.UserID, &amt, &l.CreatedAt); err != nil {
+			return nil, mapPGError(err)
+		}
+		l.AmountKobo = domain.Kobo(amt)
+		out = append(out, l)
+	}
+	return out, mapPGError(rows.Err())
+}
+
+func (t *postgresTx) AcquireIdempotencyLock(ctx context.Context, userID, endpoint, key string) error {
+	_, err := t.tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, userID+":"+endpoint+":"+key)
+	return mapPGError(err)
+}
+
+func (t *postgresTx) GetIdempotencyRecord(ctx context.Context, userID, endpoint, key string) (domain.IdempotencyRecord, error) {
+	var rec domain.IdempotencyRecord
+	err := t.tx.QueryRow(ctx, `
+		SELECT id, user_id, endpoint, idempotency_key, request_hash, status_code, response_body, created_at
+		FROM idempotency_keys
+		WHERE user_id = $1 AND endpoint = $2 AND idempotency_key = $3
+	`, userID, endpoint, key).Scan(
+		&rec.ID, &rec.UserID, &rec.Endpoint, &rec.Key, &rec.RequestHash,
+		&rec.StatusCode, &rec.ResponseBody, &rec.CreatedAt,
+	)
+	if err != nil {
+		return domain.IdempotencyRecord{}, mapPGError(err)
+	}
+	return rec, nil
+}
+
+func (t *postgresTx) SaveIdempotencyRecord(ctx context.Context, rec domain.IdempotencyRecord) error {
+	id := rec.ID
+	if id == "" {
+		id = NewUUID()
+	}
+	_, err := t.tx.Exec(ctx, `
+		INSERT INTO idempotency_keys (id, user_id, endpoint, idempotency_key, request_hash, status_code, response_body)
+		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
+	`, id, rec.UserID, rec.Endpoint, rec.Key, rec.RequestHash, rec.StatusCode, string(rec.ResponseBody))
+	return mapPGError(err)
+}
+
+func (t *postgresTx) ReconcileLedger(ctx context.Context) (domain.ReconciliationReport, error) {
+	var report domain.ReconciliationReport
+	if err := t.tx.QueryRow(ctx, `SELECT COUNT(*) FROM profiles`).Scan(&report.CheckedUsers); err != nil {
+		return report, mapPGError(err)
+	}
+	if err := t.tx.QueryRow(ctx, `SELECT COUNT(*) FROM wallets`).Scan(&report.CheckedWallets); err != nil {
+		return report, mapPGError(err)
+	}
+	if err := t.tx.QueryRow(ctx, `
+		SELECT COUNT(*) FROM (
+			SELECT transaction_id
+			FROM ledger_entries
+			GROUP BY transaction_id
+			HAVING COALESCE(SUM(CASE WHEN entry_type = 'debit' THEN amount_kobo ELSE 0 END), 0)
+			    <> COALESCE(SUM(CASE WHEN entry_type = 'credit' THEN amount_kobo ELSE 0 END), 0)
+		) t
+	`).Scan(&report.UnbalancedTxCount); err != nil {
+		return report, mapPGError(err)
+	}
+
+	rows, err := t.tx.Query(ctx, `
+		WITH account_balances AS (
+			SELECT la.id, la.user_id, la.account_type, la.wallet_id,
+			       COALESCE(SUM(CASE WHEN le.entry_type = 'credit' THEN le.amount_kobo ELSE -le.amount_kobo END), 0) AS net_kobo
+			FROM ledger_accounts la
+			LEFT JOIN ledger_entries le ON le.ledger_account_id = la.id
+			GROUP BY la.id, la.user_id, la.account_type, la.wallet_id
+		)
+		SELECT w.user_id, w.id, w.wallet_type, w.available_kobo, w.reserved_kobo,
+		       COALESCE(
+		           CASE WHEN w.wallet_type = 'main'
+		                THEN (SELECT net_kobo FROM account_balances ab WHERE ab.user_id = w.user_id AND ab.account_type = 'user_main_available' AND ab.wallet_id IS NULL)
+		                ELSE (SELECT net_kobo FROM account_balances ab WHERE ab.wallet_id = w.id)
+		           END,
+		           0
+		       ) AS ledger_available_kobo,
+		       COALESCE(
+		           CASE WHEN w.wallet_type = 'main'
+		                THEN (SELECT net_kobo FROM account_balances ab WHERE ab.user_id = w.user_id AND ab.account_type = 'user_main_reserved' AND ab.wallet_id IS NULL)
+		                ELSE 0
+		           END,
+		           0
+		       ) AS ledger_reserved_kobo
+		FROM wallets w
+		ORDER BY w.user_id, w.created_at, w.id
+	`)
+	if err != nil {
+		return report, mapPGError(err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var userID, walletID, walletType string
+		var projAvail, projRes, ledgerAvail, ledgerRes int64
+		if err := rows.Scan(&userID, &walletID, &walletType, &projAvail, &projRes, &ledgerAvail, &ledgerRes); err != nil {
+			return report, mapPGError(err)
+		}
+		if ledgerAvail != projAvail {
+			report.Findings = append(report.Findings, domain.ReconciliationFinding{
+				UserID:         userID,
+				WalletID:       walletID,
+				WalletType:     walletType,
+				Field:          "available_kobo",
+				LedgerKobo:     domain.Kobo(ledgerAvail),
+				ProjectedKobo:  domain.Kobo(projAvail),
+				DifferenceKobo: domain.Kobo(ledgerAvail - projAvail),
+			})
+		}
+		if walletType == string(domain.WalletMain) && ledgerRes != projRes {
+			report.Findings = append(report.Findings, domain.ReconciliationFinding{
+				UserID:         userID,
+				WalletID:       walletID,
+				WalletType:     walletType,
+				Field:          "reserved_kobo",
+				LedgerKobo:     domain.Kobo(ledgerRes),
+				ProjectedKobo:  domain.Kobo(projRes),
+				DifferenceKobo: domain.Kobo(ledgerRes - projRes),
+			})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return report, mapPGError(err)
+	}
+	report.MismatchCount = len(report.Findings)
+	return report, nil
+}

@@ -304,7 +304,7 @@ func (t *postgresTx) GetOrCreateLedgerAccount(ctx context.Context, userID string
 	_, err := t.tx.Exec(ctx, `
 		INSERT INTO ledger_accounts (id, user_id, account_type, name, currency)
 		VALUES ($1, $2, $3, $4, 'NGN')
-		ON CONFLICT (user_id, account_type) DO NOTHING
+		ON CONFLICT (user_id, account_type) WHERE user_id IS NOT NULL AND wallet_id IS NULL DO NOTHING
 	`, NewUUID(), userID, string(accountType), string(accountType))
 	if err != nil {
 		return domain.LedgerAccount{}, mapPGError(err)
@@ -315,8 +315,32 @@ func (t *postgresTx) GetOrCreateLedgerAccount(ctx context.Context, userID string
 	err = t.tx.QueryRow(ctx, `
 		SELECT id, user_id, account_type, name, currency, created_at
 		FROM ledger_accounts
-		WHERE user_id = $1 AND account_type = $2
+		WHERE user_id = $1 AND account_type = $2 AND wallet_id IS NULL
 	`, userID, string(accountType)).Scan(&acc.ID, &acc.UserID, &accType, &acc.Name, &acc.Currency, &acc.CreatedAt)
+	if err != nil {
+		return domain.LedgerAccount{}, mapPGError(err)
+	}
+	acc.AccountType = domain.LedgerAccountType(accType)
+	return acc, nil
+}
+
+func (t *postgresTx) GetOrCreateWalletLedgerAccount(ctx context.Context, userID, walletID string) (domain.LedgerAccount, error) {
+	_, err := t.tx.Exec(ctx, `
+		INSERT INTO ledger_accounts (id, user_id, wallet_id, account_type, name, currency)
+		VALUES ($1, $2, $3, 'user_savings', $4, 'NGN')
+		ON CONFLICT (wallet_id) WHERE wallet_id IS NOT NULL DO NOTHING
+	`, NewUUID(), userID, walletID, "wallet:"+walletID)
+	if err != nil {
+		return domain.LedgerAccount{}, mapPGError(err)
+	}
+
+	var acc domain.LedgerAccount
+	var accType string
+	err = t.tx.QueryRow(ctx, `
+		SELECT id, user_id, wallet_id, account_type, name, currency, created_at
+		FROM ledger_accounts
+		WHERE wallet_id = $1 AND user_id = $2
+	`, walletID, userID).Scan(&acc.ID, &acc.UserID, &acc.WalletID, &accType, &acc.Name, &acc.Currency, &acc.CreatedAt)
 	if err != nil {
 		return domain.LedgerAccount{}, mapPGError(err)
 	}

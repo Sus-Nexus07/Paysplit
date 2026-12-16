@@ -605,3 +605,135 @@ func (t *memoryTx) AdminListSalaryTransactions(_ context.Context, filter AdminSa
 	}
 	return out[filter.Offset:end], total, nil
 }
+
+func (t *memoryTx) CreatePayCyclePayments(_ context.Context, links []domain.PayCyclePayment) error {
+	for _, l := range links {
+		if l.ID == "" {
+			l.ID = newID("pcp")
+		}
+		if l.CreatedAt.IsZero() {
+			l.CreatedAt = time.Now().UTC()
+		}
+		t.state.payCyclePayments = append(t.state.payCyclePayments, l)
+	}
+	return nil
+}
+
+func (t *memoryTx) ListPayCyclePayments(_ context.Context, userID, cycleID string) ([]domain.PayCyclePayment, error) {
+	var out []domain.PayCyclePayment
+	for _, l := range t.state.payCyclePayments {
+		if l.UserID == userID && l.PayCycleID == cycleID {
+			out = append(out, l)
+		}
+	}
+	return out, nil
+}
+
+func (t *memoryTx) AcquireIdempotencyLock(_ context.Context, _, _, _ string) error {
+	return nil
+}
+
+func (t *memoryTx) GetIdempotencyRecord(_ context.Context, userID, endpoint, key string) (domain.IdempotencyRecord, error) {
+	rec, ok := t.state.idempotencyRecords[userID+":"+endpoint+":"+key]
+	if !ok {
+		return domain.IdempotencyRecord{}, domain.ErrNotFound
+	}
+	return rec, nil
+}
+
+func (t *memoryTx) SaveIdempotencyRecord(_ context.Context, rec domain.IdempotencyRecord) error {
+	k := rec.UserID + ":" + rec.Endpoint + ":" + rec.Key
+	if _, exists := t.state.idempotencyRecords[k]; exists {
+		return domain.ErrConflict
+	}
+	if rec.ID == "" {
+		rec.ID = newID("idem")
+	}
+	if rec.CreatedAt.IsZero() {
+		rec.CreatedAt = time.Now().UTC()
+	}
+	t.state.idempotencyRecords[k] = rec
+	return nil
+}
+
+func (t *memoryTx) ReconcileLedger(_ context.Context) (domain.ReconciliationReport, error) {
+	balances := make(map[string]domain.Kobo)
+	unbalanced := 0
+	for _, ltx := range t.state.ledgerTxs {
+		var debits, credits domain.Kobo
+		for _, e := range ltx.Entries {
+			if e.EntryType == domain.EntryDebit {
+				debits += e.AmountKobo
+				balances[e.LedgerAccountID] -= e.AmountKobo
+			} else {
+				credits += e.AmountKobo
+				balances[e.LedgerAccountID] += e.AmountKobo
+			}
+		}
+		if debits != credits {
+			unbalanced++
+		}
+	}
+
+	report := domain.ReconciliationReport{
+		CheckedUsers:      len(t.state.profiles),
+		CheckedWallets:    len(t.state.wallets),
+		UnbalancedTxCount: unbalanced,
+	}
+	for _, w := range t.state.wallets {
+		if w.WalletType == domain.WalletMain {
+			availAcc, hasAvail := t.state.ledgerAccounts[w.UserID+":"+string(domain.LedgerUserMainAvailable)]
+			var ledgerAvail domain.Kobo
+			if hasAvail {
+				ledgerAvail = balances[availAcc.ID]
+			}
+			if ledgerAvail != w.AvailableKobo {
+				report.Findings = append(report.Findings, domain.ReconciliationFinding{
+					UserID:         w.UserID,
+					WalletID:       w.ID,
+					WalletType:     string(w.WalletType),
+					Field:          "available_kobo",
+					LedgerKobo:     ledgerAvail,
+					ProjectedKobo:  w.AvailableKobo,
+					DifferenceKobo: ledgerAvail - w.AvailableKobo,
+				})
+			}
+
+			resAcc, hasRes := t.state.ledgerAccounts[w.UserID+":"+string(domain.LedgerUserMainReserved)]
+			var ledgerRes domain.Kobo
+			if hasRes {
+				ledgerRes = balances[resAcc.ID]
+			}
+			if ledgerRes != w.ReservedKobo {
+				report.Findings = append(report.Findings, domain.ReconciliationFinding{
+					UserID:         w.UserID,
+					WalletID:       w.ID,
+					WalletType:     string(w.WalletType),
+					Field:          "reserved_kobo",
+					LedgerKobo:     ledgerRes,
+					ProjectedKobo:  w.ReservedKobo,
+					DifferenceKobo: ledgerRes - w.ReservedKobo,
+				})
+			}
+			continue
+		}
+
+		var ledgerAvail domain.Kobo
+		if acc, ok := t.state.ledgerAccounts["wallet:"+w.ID]; ok {
+			ledgerAvail = balances[acc.ID]
+		}
+		if ledgerAvail != w.AvailableKobo {
+			report.Findings = append(report.Findings, domain.ReconciliationFinding{
+				UserID:         w.UserID,
+				WalletID:       w.ID,
+				WalletType:     string(w.WalletType),
+				Field:          "available_kobo",
+				LedgerKobo:     ledgerAvail,
+				ProjectedKobo:  w.AvailableKobo,
+				DifferenceKobo: ledgerAvail - w.AvailableKobo,
+			})
+		}
+	}
+	report.MismatchCount = len(report.Findings)
+	return report, nil
+}

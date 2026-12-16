@@ -739,248 +739,276 @@ func (s *APIService) ExecuteRunNow(ctx context.Context, userID, idempotencyKey s
 
 	var result ProcessSalaryResult
 	err := s.store.WithTx(ctx, func(tx repository.TxStore) error {
-		profile, err := tx.GetProfile(ctx, userID)
+		res, err := s.ExecuteRunNowTx(ctx, tx, userID, idempotencyKey)
 		if err != nil {
 			return err
 		}
-		if err := CheckFinancialEligibility(profile, ActionRunNow, 0, s.limits); err != nil {
-			return err
-		}
-
-		if existing, err := tx.GetPayCycleByIdempotencyKey(ctx, idempotencyKey); err == nil {
-			result.PayCycle = existing
-			result.AlreadyProcessed = true
-			return nil
-		} else if !errors.Is(err, domain.ErrNotFound) {
-			return err
-		}
-
-		// Lock confirmed unallocated incoming_payments FOR UPDATE so concurrent Run Now calls serialize.
-		payments, err := tx.ListConfirmedUnallocatedPayments(ctx, userID)
-		if err != nil {
-			return err
-		}
-		var available domain.Kobo
-		for _, p := range payments {
-			available += p.AmountKobo - p.AllocatedKobo
-		}
-		if available <= 0 {
-			return domain.ErrNoUnallocatedFunds
-		}
-		if err := CheckFinancialEligibility(profile, ActionRunNow, available, s.limits); err != nil {
-			return err
-		}
-
-		mainWallet, err := tx.GetOrCreateMainWallet(ctx, userID)
-		if err != nil {
-			return err
-		}
-		if mainWallet.AvailableKobo < available {
-			available = mainWallet.AvailableKobo
-		}
-		if available <= 0 {
-			return domain.ErrNoUnallocatedFunds
-		}
-
-		rules, err := tx.ListActiveSplitRules(ctx, userID)
-		if err != nil {
-			return err
-		}
-		plan, err := domain.CalculateAllocationPlan(available, rules)
-		if err != nil {
-			return err
-		}
-
-		mainAvailAcc, err := tx.GetOrCreateLedgerAccount(ctx, userID, domain.LedgerUserMainAvailable)
-		if err != nil {
-			return err
-		}
-		mainResAcc, err := tx.GetOrCreateLedgerAccount(ctx, userID, domain.LedgerUserMainReserved)
-		if err != nil {
-			return err
-		}
-		savingsAcc, err := tx.GetOrCreateLedgerAccount(ctx, userID, domain.LedgerUserSavings)
-		if err != nil {
-			return err
-		}
-
-		now := time.Now().UTC()
-		var primaryPaymentID string
-		if len(payments) == 1 {
-			primaryPaymentID = payments[0].ID
-		}
-		cycle := domain.PayCycle{
-			ID:                generateServiceID("pc"),
-			UserID:            userID,
-			IncomingPaymentID: primaryPaymentID,
-			IdempotencyKey:    idempotencyKey,
-			TriggerType:       domain.TriggerManual,
-			Status:            domain.PayCycleProcessing,
-			TotalAmountKobo:   available,
-			CreatedAt:         now,
-		}
-		if err := tx.CreatePayCycle(ctx, cycle); err != nil {
-			return err
-		}
-
-		var allocatedKobo domain.Kobo
-		var cycleAllocs []domain.PayCycleAllocation
-		for _, alloc := range plan.Allocations {
-			switch alloc.TargetType {
-			case domain.TargetSavings:
-				if alloc.WalletID == "" {
-					return fmt.Errorf("%w: savings split rule %s has no wallet_id", domain.ErrInvalidRule, alloc.RuleID)
-				}
-				destWallet, err := tx.GetWalletByID(ctx, userID, alloc.WalletID)
-				if err != nil {
-					return err
-				}
-				if mainWallet.AvailableKobo < alloc.AmountKobo {
-					return domain.ErrInsufficientFunds
-				}
-				mainWallet.AvailableKobo -= alloc.AmountKobo
-				destWallet.AvailableKobo += alloc.AmountKobo
-				allocatedKobo += alloc.AmountKobo
-				if err := tx.UpdateWalletBalances(ctx, destWallet); err != nil {
-					return err
-				}
-				if err := tx.PostLedgerTransaction(ctx, domain.LedgerTransaction{
-					UserID:         userID,
-					PayCycleID:     cycle.ID,
-					IdempotencyKey: fmt.Sprintf("alloc_savings:%s:%s", cycle.ID, alloc.RuleID),
-					Description:    "Manual Run Now allocation to savings: " + alloc.RuleName,
-					Reference:      cycle.ID,
-					Entries: []domain.LedgerEntry{
-						{LedgerAccountID: mainAvailAcc.ID, EntryType: domain.EntryDebit, AmountKobo: alloc.AmountKobo},
-						{LedgerAccountID: savingsAcc.ID, EntryType: domain.EntryCredit, AmountKobo: alloc.AmountKobo},
-					},
-					CreatedAt: now,
-				}); err != nil {
-					return err
-				}
-				cycleAllocs = append(cycleAllocs, domain.PayCycleAllocation{
-					PayCycleID:     cycle.ID,
-					UserID:         userID,
-					SplitRuleID:    alloc.RuleID,
-					RuleName:       alloc.RuleName,
-					TargetType:     alloc.TargetType,
-					WalletID:       alloc.WalletID,
-					AllocationType: domain.AllocationFixed,
-					RequestedKobo:  alloc.AmountKobo,
-					ActualKobo:     alloc.AmountKobo,
-					Priority:       alloc.Priority,
-					Status:         "successful",
-				})
-			case domain.TargetBeneficiary:
-				if err := CheckFinancialEligibility(profile, ActionTransfer, alloc.AmountKobo, s.limits); err != nil {
-					result.KYCBlockedCount++
-					continue
-				}
-				if mainWallet.AvailableKobo < alloc.AmountKobo {
-					return domain.ErrInsufficientFunds
-				}
-				mainWallet.AvailableKobo -= alloc.AmountKobo
-				mainWallet.ReservedKobo += alloc.AmountKobo
-				allocatedKobo += alloc.AmountKobo
-				if err := tx.PostLedgerTransaction(ctx, domain.LedgerTransaction{
-					UserID:         userID,
-					PayCycleID:     cycle.ID,
-					IdempotencyKey: fmt.Sprintf("reserve_transfer:%s:%s", cycle.ID, alloc.RuleID),
-					Description:    "Manual Run Now reserve for beneficiary transfer: " + alloc.RuleName,
-					Reference:      cycle.ID,
-					Entries: []domain.LedgerEntry{
-						{LedgerAccountID: mainAvailAcc.ID, EntryType: domain.EntryDebit, AmountKobo: alloc.AmountKobo},
-						{LedgerAccountID: mainResAcc.ID, EntryType: domain.EntryCredit, AmountKobo: alloc.AmountKobo},
-					},
-					CreatedAt: now,
-				}); err != nil {
-					return err
-				}
-				tr := domain.Transfer{
-					ID:             generateServiceID("tr"),
-					UserID:         userID,
-					PayCycleID:     cycle.ID,
-					BeneficiaryID:  alloc.BeneficiaryID,
-					SplitRuleID:    alloc.RuleID,
-					AmountKobo:     alloc.AmountKobo,
-					IdempotencyKey: fmt.Sprintf("tr:%s:%s", cycle.ID, alloc.RuleID),
-					Provider:       "hepaid",
-					Status:         domain.TransferPending,
-					CreatedAt:      now,
-					UpdatedAt:      now,
-				}
-				if err := tx.CreateTransfer(ctx, tr); err != nil {
-					return err
-				}
-				result.Transfers = append(result.Transfers, tr)
-				cycleAllocs = append(cycleAllocs, domain.PayCycleAllocation{
-					PayCycleID:     cycle.ID,
-					UserID:         userID,
-					SplitRuleID:    alloc.RuleID,
-					RuleName:       alloc.RuleName,
-					TargetType:     alloc.TargetType,
-					BeneficiaryID:  alloc.BeneficiaryID,
-					AllocationType: domain.AllocationFixed,
-					RequestedKobo:  alloc.AmountKobo,
-					ActualKobo:     alloc.AmountKobo,
-					Priority:       alloc.Priority,
-					Status:         "pending",
-					TransferID:     tr.ID,
-				})
-			}
-		}
-		for _, skipped := range plan.Skipped {
-			cycleAllocs = append(cycleAllocs, domain.PayCycleAllocation{
-				PayCycleID:     cycle.ID,
-				UserID:         userID,
-				SplitRuleID:    skipped.RuleID,
-				RuleName:       skipped.RuleName,
-				TargetType:     skipped.TargetType,
-				WalletID:       skipped.WalletID,
-				BeneficiaryID:  skipped.BeneficiaryID,
-				AllocationType: domain.AllocationFixed,
-				RequestedKobo:  skipped.RequestedKobo,
-				ActualKobo:     0,
-				Priority:       skipped.Priority,
-				Status:         "skipped",
-				SkipReason:     skipped.Reason,
-			})
-		}
-		if len(cycleAllocs) > 0 {
-			if err := tx.CreatePayCycleAllocations(ctx, cycleAllocs); err != nil {
-				return err
-			}
-		}
-
-		// Mark all evaluated incoming_payments as split so concurrent/subsequent Run Now calls cannot re-split them.
-		for _, p := range payments {
-			if err := tx.UpdateIncomingPaymentAllocated(ctx, userID, p.ID, p.AmountKobo); err != nil {
-				return err
-			}
-		}
-
-		if err := tx.UpdateWalletBalances(ctx, mainWallet); err != nil {
-			return err
-		}
-
-		completedAt := time.Now().UTC()
-		cycle.AllocatedKobo = allocatedKobo
-		cycle.UnallocatedKobo = available - allocatedKobo
-		if len(result.Transfers) > 0 {
-			cycle.Status = domain.PayCyclePending
-		} else {
-			cycle.Status = plan.Status
-		}
-		cycle.CompletedAt = &completedAt
-		if err := tx.UpdatePayCycle(ctx, cycle); err != nil {
-			return err
-		}
-
-		result.PayCycle = cycle
-		result.Plan = plan
+		result = res
 		return nil
 	})
 	return result, err
+}
+
+func (s *APIService) ExecuteRunNowTx(ctx context.Context, tx repository.TxStore, userID, idempotencyKey string) (ProcessSalaryResult, error) {
+	var result ProcessSalaryResult
+	profile, err := tx.GetProfile(ctx, userID)
+	if err != nil {
+		return result, err
+	}
+	if err := CheckFinancialEligibility(profile, ActionRunNow, 0, s.limits); err != nil {
+		return result, err
+	}
+
+	if existing, err := tx.GetPayCycleByIdempotencyKey(ctx, idempotencyKey); err == nil {
+		result.PayCycle = existing
+		result.AlreadyProcessed = true
+		return result, nil
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return result, err
+	}
+
+	// Lock confirmed unallocated incoming_payments FOR UPDATE so concurrent Run Now calls serialize.
+	payments, err := tx.ListConfirmedUnallocatedPayments(ctx, userID)
+	if err != nil {
+		return result, err
+	}
+	var available domain.Kobo
+	for _, p := range payments {
+		available += p.AmountKobo - p.AllocatedKobo
+	}
+	if available <= 0 {
+		return result, domain.ErrNoUnallocatedFunds
+	}
+	if err := CheckFinancialEligibility(profile, ActionRunNow, available, s.limits); err != nil {
+		return result, err
+	}
+
+	mainWallet, err := tx.GetOrCreateMainWallet(ctx, userID)
+	if err != nil {
+		return result, err
+	}
+	if mainWallet.AvailableKobo < available {
+		available = mainWallet.AvailableKobo
+	}
+	if available <= 0 {
+		return result, domain.ErrNoUnallocatedFunds
+	}
+
+	rules, err := tx.ListActiveSplitRules(ctx, userID)
+	if err != nil {
+		return result, err
+	}
+	plan, err := domain.CalculateAllocationPlan(available, rules)
+	if err != nil {
+		return result, err
+	}
+
+	mainAvailAcc, err := tx.GetOrCreateLedgerAccount(ctx, userID, domain.LedgerUserMainAvailable)
+	if err != nil {
+		return result, err
+	}
+	mainResAcc, err := tx.GetOrCreateLedgerAccount(ctx, userID, domain.LedgerUserMainReserved)
+	if err != nil {
+		return result, err
+	}
+
+	now := time.Now().UTC()
+	var primaryPaymentID string
+	if len(payments) == 1 {
+		primaryPaymentID = payments[0].ID
+	}
+	cycle := domain.PayCycle{
+		ID:                generateServiceID("pc"),
+		UserID:            userID,
+		IncomingPaymentID: primaryPaymentID,
+		IdempotencyKey:    idempotencyKey,
+		TriggerType:       domain.TriggerManual,
+		Status:            domain.PayCycleProcessing,
+		TotalAmountKobo:   available,
+		CreatedAt:         now,
+	}
+	if err := tx.CreatePayCycle(ctx, cycle); err != nil {
+		return result, err
+	}
+
+	links := make([]domain.PayCyclePayment, 0, len(payments))
+	for _, p := range payments {
+		unalloc := p.AmountKobo - p.AllocatedKobo
+		if unalloc > 0 {
+			links = append(links, domain.PayCyclePayment{
+				PayCycleID:        cycle.ID,
+				IncomingPaymentID: p.ID,
+				UserID:            userID,
+				AmountKobo:        unalloc,
+			})
+		}
+	}
+	if len(links) > 0 {
+		if err := tx.CreatePayCyclePayments(ctx, links); err != nil {
+			return result, err
+		}
+	}
+
+	var allocatedKobo domain.Kobo
+	var cycleAllocs []domain.PayCycleAllocation
+	for _, alloc := range plan.Allocations {
+		switch alloc.TargetType {
+		case domain.TargetSavings:
+			if alloc.WalletID == "" {
+				return result, fmt.Errorf("%w: savings split rule %s has no wallet_id", domain.ErrInvalidRule, alloc.RuleID)
+			}
+			destWallet, err := tx.GetWalletByID(ctx, userID, alloc.WalletID)
+			if err != nil {
+				return result, err
+			}
+			if mainWallet.AvailableKobo < alloc.AmountKobo {
+				return result, domain.ErrInsufficientFunds
+			}
+			mainWallet.AvailableKobo -= alloc.AmountKobo
+			destWallet.AvailableKobo += alloc.AmountKobo
+			allocatedKobo += alloc.AmountKobo
+			if err := tx.UpdateWalletBalances(ctx, destWallet); err != nil {
+				return result, err
+			}
+			walletLedgerAcc, err := tx.GetOrCreateWalletLedgerAccount(ctx, userID, destWallet.ID)
+			if err != nil {
+				return result, err
+			}
+			if err := tx.PostLedgerTransaction(ctx, domain.LedgerTransaction{
+				UserID:         userID,
+				PayCycleID:     cycle.ID,
+				IdempotencyKey: fmt.Sprintf("alloc_savings:%s:%s", cycle.ID, alloc.RuleID),
+				Description:    "Manual Run Now allocation to savings: " + alloc.RuleName,
+				Reference:      cycle.ID,
+				Entries: []domain.LedgerEntry{
+					{LedgerAccountID: mainAvailAcc.ID, EntryType: domain.EntryDebit, AmountKobo: alloc.AmountKobo},
+					{LedgerAccountID: walletLedgerAcc.ID, EntryType: domain.EntryCredit, AmountKobo: alloc.AmountKobo},
+				},
+				CreatedAt: now,
+			}); err != nil {
+				return result, err
+			}
+			cycleAllocs = append(cycleAllocs, domain.PayCycleAllocation{
+				PayCycleID:     cycle.ID,
+				UserID:         userID,
+				SplitRuleID:    alloc.RuleID,
+				RuleName:       alloc.RuleName,
+				TargetType:     alloc.TargetType,
+				WalletID:       alloc.WalletID,
+				AllocationType: domain.AllocationFixed,
+				RequestedKobo:  alloc.AmountKobo,
+				ActualKobo:     alloc.AmountKobo,
+				Priority:       alloc.Priority,
+				Status:         "successful",
+			})
+		case domain.TargetBeneficiary:
+			if err := CheckFinancialEligibility(profile, ActionTransfer, alloc.AmountKobo, s.limits); err != nil {
+				result.KYCBlockedCount++
+				continue
+			}
+			if mainWallet.AvailableKobo < alloc.AmountKobo {
+				return result, domain.ErrInsufficientFunds
+			}
+			mainWallet.AvailableKobo -= alloc.AmountKobo
+			mainWallet.ReservedKobo += alloc.AmountKobo
+			allocatedKobo += alloc.AmountKobo
+			if err := tx.PostLedgerTransaction(ctx, domain.LedgerTransaction{
+				UserID:         userID,
+				PayCycleID:     cycle.ID,
+				IdempotencyKey: fmt.Sprintf("reserve_transfer:%s:%s", cycle.ID, alloc.RuleID),
+				Description:    "Manual Run Now reserve for beneficiary transfer: " + alloc.RuleName,
+				Reference:      cycle.ID,
+				Entries: []domain.LedgerEntry{
+					{LedgerAccountID: mainAvailAcc.ID, EntryType: domain.EntryDebit, AmountKobo: alloc.AmountKobo},
+					{LedgerAccountID: mainResAcc.ID, EntryType: domain.EntryCredit, AmountKobo: alloc.AmountKobo},
+				},
+				CreatedAt: now,
+			}); err != nil {
+				return result, err
+			}
+			tr := domain.Transfer{
+				ID:             generateServiceID("tr"),
+				UserID:         userID,
+				PayCycleID:     cycle.ID,
+				BeneficiaryID:  alloc.BeneficiaryID,
+				SplitRuleID:    alloc.RuleID,
+				AmountKobo:     alloc.AmountKobo,
+				IdempotencyKey: fmt.Sprintf("tr:%s:%s", cycle.ID, alloc.RuleID),
+				Provider:       "hepaid",
+				Status:         domain.TransferPending,
+				CreatedAt:      now,
+				UpdatedAt:      now,
+			}
+			if err := tx.CreateTransfer(ctx, tr); err != nil {
+				return result, err
+			}
+			result.Transfers = append(result.Transfers, tr)
+			cycleAllocs = append(cycleAllocs, domain.PayCycleAllocation{
+				PayCycleID:     cycle.ID,
+				UserID:         userID,
+				SplitRuleID:    alloc.RuleID,
+				RuleName:       alloc.RuleName,
+				TargetType:     alloc.TargetType,
+				BeneficiaryID:  alloc.BeneficiaryID,
+				AllocationType: domain.AllocationFixed,
+				RequestedKobo:  alloc.AmountKobo,
+				ActualKobo:     alloc.AmountKobo,
+				Priority:       alloc.Priority,
+				Status:         "pending",
+				TransferID:     tr.ID,
+			})
+		}
+	}
+	for _, skipped := range plan.Skipped {
+		cycleAllocs = append(cycleAllocs, domain.PayCycleAllocation{
+			PayCycleID:     cycle.ID,
+			UserID:         userID,
+			SplitRuleID:    skipped.RuleID,
+			RuleName:       skipped.RuleName,
+			TargetType:     skipped.TargetType,
+			WalletID:       skipped.WalletID,
+			BeneficiaryID:  skipped.BeneficiaryID,
+			AllocationType: domain.AllocationFixed,
+			RequestedKobo:  skipped.RequestedKobo,
+			ActualKobo:     0,
+			Priority:       skipped.Priority,
+			Status:         "skipped",
+			SkipReason:     skipped.Reason,
+		})
+	}
+	if len(cycleAllocs) > 0 {
+		if err := tx.CreatePayCycleAllocations(ctx, cycleAllocs); err != nil {
+			return result, err
+		}
+	}
+
+	// Mark all evaluated incoming_payments as split so concurrent/subsequent Run Now calls cannot re-split them.
+	for _, p := range payments {
+		if err := tx.UpdateIncomingPaymentAllocated(ctx, userID, p.ID, p.AmountKobo); err != nil {
+			return result, err
+		}
+	}
+
+	if err := tx.UpdateWalletBalances(ctx, mainWallet); err != nil {
+		return result, err
+	}
+
+	completedAt := time.Now().UTC()
+	cycle.AllocatedKobo = allocatedKobo
+	cycle.UnallocatedKobo = available - allocatedKobo
+	if len(result.Transfers) > 0 {
+		cycle.Status = domain.PayCyclePending
+	} else {
+		cycle.Status = plan.Status
+	}
+	cycle.CompletedAt = &completedAt
+	if err := tx.UpdatePayCycle(ctx, cycle); err != nil {
+		return result, err
+	}
+
+	result.PayCycle = cycle
+	result.Plan = plan
+	return result, nil
 }
 
 // --- Transactions & Wallet->Main Move (FR-11, FR-22, FR-23) ---
@@ -1022,83 +1050,142 @@ func (s *APIService) MoveWalletToMain(ctx context.Context, userID, walletID stri
 	}
 
 	var out domain.LedgerTransaction
-	ledgerKey := "wallet_to_main:" + idempotencyKey
 	err := s.store.WithTx(ctx, func(tx repository.TxStore) error {
-		profile, err := tx.GetProfile(ctx, userID)
+		ltx, err := s.MoveWalletToMainTx(ctx, tx, userID, walletID, amountKobo, idempotencyKey)
 		if err != nil {
 			return err
 		}
-		if err := CheckFinancialEligibility(profile, ActionWalletToMain, amountKobo, s.limits); err != nil {
+		out = ltx
+		return nil
+	})
+	return out, err
+}
+
+func (s *APIService) MoveWalletToMainTx(ctx context.Context, tx repository.TxStore, userID, walletID string, amountKobo domain.Kobo, idempotencyKey string) (domain.LedgerTransaction, error) {
+	if amountKobo <= 0 || amountKobo > domain.MaxKoboAmount {
+		return domain.LedgerTransaction{}, fmt.Errorf("%w: amount must be positive", domain.ErrInvalidAmount)
+	}
+	ledgerKey := "wallet_to_main:" + idempotencyKey
+
+	profile, err := tx.GetProfile(ctx, userID)
+	if err != nil {
+		return domain.LedgerTransaction{}, err
+	}
+	if err := CheckFinancialEligibility(profile, ActionWalletToMain, amountKobo, s.limits); err != nil {
+		return domain.LedgerTransaction{}, err
+	}
+
+	if existing, err := tx.GetLedgerTransactionByIdempotencyKey(ctx, ledgerKey); err == nil {
+		return existing, nil
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return domain.LedgerTransaction{}, err
+	}
+
+	srcWallet, err := tx.GetWalletByID(ctx, userID, walletID)
+	if err != nil {
+		return domain.LedgerTransaction{}, err
+	}
+	if srcWallet.WalletType == domain.WalletMain {
+		return domain.LedgerTransaction{}, fmt.Errorf("%w: source wallet must be a goal/savings wallet", domain.ErrInvalidRule)
+	}
+	if srcWallet.AvailableKobo < amountKobo {
+		return domain.LedgerTransaction{}, domain.ErrInsufficientFunds
+	}
+	mainWallet, err := tx.GetOrCreateMainWallet(ctx, userID)
+	if err != nil {
+		return domain.LedgerTransaction{}, err
+	}
+
+	srcWallet.AvailableKobo -= amountKobo
+	mainWallet.AvailableKobo += amountKobo
+	if err := tx.UpdateWalletBalances(ctx, srcWallet); err != nil {
+		return domain.LedgerTransaction{}, err
+	}
+	if err := tx.UpdateWalletBalances(ctx, mainWallet); err != nil {
+		return domain.LedgerTransaction{}, err
+	}
+
+	walletLedgerAcc, err := tx.GetOrCreateWalletLedgerAccount(ctx, userID, srcWallet.ID)
+	if err != nil {
+		return domain.LedgerTransaction{}, err
+	}
+	mainAvailAcc, err := tx.GetOrCreateLedgerAccount(ctx, userID, domain.LedgerUserMainAvailable)
+	if err != nil {
+		return domain.LedgerTransaction{}, err
+	}
+
+	now := time.Now().UTC()
+	ltx := domain.LedgerTransaction{
+		ID:             generateServiceID("ltx"),
+		UserID:         userID,
+		IdempotencyKey: ledgerKey,
+		Description:    "Internal move from wallet " + srcWallet.Name + " to main salary account",
+		Reference:      srcWallet.ID,
+		Entries: []domain.LedgerEntry{
+			{LedgerAccountID: walletLedgerAcc.ID, EntryType: domain.EntryDebit, AmountKobo: amountKobo},
+			{LedgerAccountID: mainAvailAcc.ID, EntryType: domain.EntryCredit, AmountKobo: amountKobo},
+		},
+		CreatedAt: now,
+	}
+	if err := tx.PostLedgerTransaction(ctx, ltx); err != nil {
+		return domain.LedgerTransaction{}, err
+	}
+	if err := tx.CreateAuditLog(ctx, domain.AuditLog{
+		UserID:       userID,
+		ActorType:    "user",
+		Action:       "wallet_moved_to_main",
+		ResourceType: "wallet",
+		ResourceID:   srcWallet.ID,
+		Metadata:     map[string]any{"amount_kobo": amountKobo},
+	}); err != nil {
+		return domain.LedgerTransaction{}, err
+	}
+	return ltx, nil
+}
+
+// RunIdempotent executes fn atomically with DB-backed Idempotency-Key persistence and request-hash verification.
+func (s *APIService) RunIdempotent(ctx context.Context, userID, endpoint, key, reqHash string, fn func(tx repository.TxStore) (int, []byte, error)) (int, []byte, bool, error) {
+	if strings.TrimSpace(key) == "" {
+		return 0, nil, false, fmt.Errorf("%w: Idempotency-Key header is required", domain.ErrInvalidRule)
+	}
+	var statusCode int
+	var respBody []byte
+	var replayed bool
+	err := s.store.WithTx(ctx, func(tx repository.TxStore) error {
+		if err := tx.AcquireIdempotencyLock(ctx, userID, endpoint, key); err != nil {
 			return err
 		}
-
-		if existing, err := tx.GetLedgerTransactionByIdempotencyKey(ctx, ledgerKey); err == nil {
-			out = existing
+		if existing, err := tx.GetIdempotencyRecord(ctx, userID, endpoint, key); err == nil {
+			if existing.RequestHash != reqHash {
+				return domain.ErrIdempotencyConflict
+			}
+			statusCode = existing.StatusCode
+			respBody = existing.ResponseBody
+			replayed = true
 			return nil
 		} else if !errors.Is(err, domain.ErrNotFound) {
 			return err
 		}
 
-		srcWallet, err := tx.GetWalletByID(ctx, userID, walletID)
+		sc, body, err := fn(tx)
 		if err != nil {
 			return err
 		}
-		if srcWallet.WalletType == domain.WalletMain {
-			return fmt.Errorf("%w: source wallet must be a goal/savings wallet", domain.ErrInvalidRule)
-		}
-		if srcWallet.AvailableKobo < amountKobo {
-			return domain.ErrInsufficientFunds
-		}
-		mainWallet, err := tx.GetOrCreateMainWallet(ctx, userID)
-		if err != nil {
-			return err
-		}
-
-		srcWallet.AvailableKobo -= amountKobo
-		mainWallet.AvailableKobo += amountKobo
-		if err := tx.UpdateWalletBalances(ctx, srcWallet); err != nil {
-			return err
-		}
-		if err := tx.UpdateWalletBalances(ctx, mainWallet); err != nil {
-			return err
-		}
-
-		savingsAcc, err := tx.GetOrCreateLedgerAccount(ctx, userID, domain.LedgerUserSavings)
-		if err != nil {
-			return err
-		}
-		mainAvailAcc, err := tx.GetOrCreateLedgerAccount(ctx, userID, domain.LedgerUserMainAvailable)
-		if err != nil {
-			return err
-		}
-
-		now := time.Now().UTC()
-		ltx := domain.LedgerTransaction{
-			ID:             generateServiceID("ltx"),
-			UserID:         userID,
-			IdempotencyKey: ledgerKey,
-			Description:    "Internal move from wallet " + srcWallet.Name + " to main salary account",
-			Reference:      srcWallet.ID,
-			Entries: []domain.LedgerEntry{
-				{LedgerAccountID: savingsAcc.ID, EntryType: domain.EntryDebit, AmountKobo: amountKobo},
-				{LedgerAccountID: mainAvailAcc.ID, EntryType: domain.EntryCredit, AmountKobo: amountKobo},
-			},
-			CreatedAt: now,
-		}
-		if err := tx.PostLedgerTransaction(ctx, ltx); err != nil {
-			return err
-		}
-		out = ltx
-		return tx.CreateAuditLog(ctx, domain.AuditLog{
+		if err := tx.SaveIdempotencyRecord(ctx, domain.IdempotencyRecord{
 			UserID:       userID,
-			ActorType:    "user",
-			Action:       "wallet_moved_to_main",
-			ResourceType: "wallet",
-			ResourceID:   srcWallet.ID,
-			Metadata:     map[string]any{"amount_kobo": amountKobo},
-		})
+			Endpoint:     endpoint,
+			Key:          key,
+			RequestHash:  reqHash,
+			StatusCode:   sc,
+			ResponseBody: body,
+		}); err != nil {
+			return err
+		}
+		statusCode = sc
+		respBody = body
+		return nil
 	})
-	return out, err
+	return statusCode, respBody, replayed, err
 }
 
 // --- Notifications (FR-24) ---
@@ -1231,6 +1318,30 @@ func (s *APIService) AdminListSalaryTransactions(ctx context.Context, adminID st
 		})
 	})
 	return out, total, err
+}
+
+func (s *APIService) AdminReconcileLedger(ctx context.Context, adminID string) (domain.ReconciliationReport, error) {
+	var report domain.ReconciliationReport
+	err := s.store.WithTx(ctx, func(tx repository.TxStore) error {
+		r, err := tx.ReconcileLedger(ctx)
+		if err != nil {
+			return err
+		}
+		report = r
+		return tx.CreateAuditLog(ctx, domain.AuditLog{
+			UserID:       adminID,
+			ActorType:    "user",
+			Action:       "admin_reconcile_ledger",
+			ResourceType: "ledger",
+			Metadata: map[string]any{
+				"checked_users":           r.CheckedUsers,
+				"checked_wallets":         r.CheckedWallets,
+				"unbalanced_transactions": r.UnbalancedTxCount,
+				"mismatch_count":          r.MismatchCount,
+			},
+		})
+	})
+	return report, err
 }
 
 // --- Dev-only Simulate Pay-In Stub ---
