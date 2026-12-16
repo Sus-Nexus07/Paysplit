@@ -2,97 +2,19 @@ package repository_test
 
 import (
 	"context"
-	"net/url"
-	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/repository"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/service"
+	"github.com/Sus-Nexus07/Paysplit/backend/internal/testdb"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func getTestPostgresPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	dsn := strings.TrimSpace(os.Getenv("PAYSPLIT_TEST_DATABASE_URL"))
-	if dsn == "" {
-		t.Skip("skipping PostgreSQL integration test: PAYSPLIT_TEST_DATABASE_URL is not set")
-	}
-
-	parsed, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatalf("invalid PAYSPLIT_TEST_DATABASE_URL: %v", err)
-	}
-	host := strings.ToLower(parsed.Hostname())
-	if host != "localhost" && host != "127.0.0.1" && host != "::1" {
-		t.Fatalf("refusing to run integration tests against non-localhost host %q", host)
-	}
-	dbName := strings.TrimPrefix(parsed.Path, "/")
-	if !strings.HasSuffix(dbName, "_test") {
-		t.Fatalf("refusing to run integration tests against database %q: name must end in _test", dbName)
-	}
-
-	schemaName := "test_run_" + strings.ReplaceAll(repository.NewUUID(), "-", "")
-
-	// Configure pool so every connection uses the throwaway schema.
-	cfg, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		t.Fatalf("parse test dsn: %v", err)
-	}
-	if cfg.ConnConfig.RuntimeParams == nil {
-		cfg.ConnConfig.RuntimeParams = make(map[string]string)
-	}
-	cfg.ConnConfig.RuntimeParams["search_path"] = schemaName
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	// Create the throwaway schema using a temporary default connection first.
-	adminPool, err := repository.NewPostgresPool(ctx, dsn)
-	if err != nil {
-		t.Fatalf("connect test postgres: %v", err)
-	}
-	if _, err := adminPool.Exec(ctx, `CREATE SCHEMA `+schemaName); err != nil {
-		adminPool.Close()
-		t.Fatalf("create throwaway schema %s: %v", schemaName, err)
-	}
-	adminPool.Close()
-
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatalf("create scoped test pool: %v", err)
-	}
-
-	t.Cleanup(func() {
-		pool.Close()
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cleanupCancel()
-		if ap, err := repository.NewPostgresPool(cleanupCtx, dsn); err == nil {
-			_, _ = ap.Exec(cleanupCtx, `DROP SCHEMA IF EXISTS `+schemaName+` CASCADE`)
-			ap.Close()
-		}
-	})
-
-	migrations := []string{
-		"001_initial_schema.sql",
-		"002_ledger_balance_invariant.sql",
-		"003_ledger_immutability.sql",
-		"004_prd_alignment.sql",
-	}
-	for _, m := range migrations {
-		sqlBytes, err := os.ReadFile(filepath.Join("..", "..", "migrations", m))
-		if err != nil {
-			t.Fatalf("read migration %s: %v", m, err)
-		}
-		if _, err := pool.Exec(ctx, string(sqlBytes)); err != nil {
-			t.Fatalf("apply migration %s: %v", m, err)
-		}
-	}
-
-	return pool
+	return testdb.OpenPool(t)
 }
 
 func TestPostgresStore_ConcurrentIdempotencyAndLedgerInvariants(t *testing.T) {
