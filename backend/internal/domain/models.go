@@ -128,9 +128,12 @@ type Beneficiary struct {
 	ID            string
 	UserID        string
 	Name          string
+	Category      string
 	BankName      string
 	BankCode      string
 	AccountNumber string
+	AccountName   string
+	Narration     string
 	Status        BeneficiaryStatus
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
@@ -167,6 +170,7 @@ type IncomingPayment struct {
 	Provider            string
 	ProviderReference   string
 	AmountKobo          Kobo
+	AllocatedKobo       Kobo
 	Currency            string
 	Status              string
 	ConfirmedAt         *time.Time
@@ -227,4 +231,82 @@ type AuditLog struct {
 	Metadata     map[string]any
 	IPAddress    string
 	CreatedAt    time.Time
+}
+
+type CollectionAccount struct {
+	ID                string
+	UserID            string
+	Provider          string
+	AccountNumber     string
+	BankName          string
+	BankCode          string
+	AccountName       string
+	ProviderReference string
+	Status            string
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
+type PayCycleAllocation struct {
+	ID             string
+	PayCycleID     string
+	UserID         string
+	SplitRuleID    string
+	RuleName       string
+	TargetType     TargetType
+	WalletID       string
+	BeneficiaryID  string
+	AllocationType AllocationType
+	RequestedKobo  Kobo
+	ActualKobo     Kobo
+	Priority       int
+	Status         string
+	SkipReason     string
+	TransferID     string
+	CreatedAt      time.Time
+}
+
+type NotificationPreferences struct {
+	UserID                   string
+	EmailEnabled             bool
+	SalaryReceivedEmail      bool
+	DisbursementReceiptEmail bool
+	FailedTransferEmail      bool
+	MonthlySummaryEmail      bool
+	InAppEnabled             bool
+	UpdatedAt                time.Time
+}
+
+type TransactionRecord struct {
+	ID            string
+	UserID        string
+	PayCycleID    string
+	Reference     string
+	Description   string
+	Type          string
+	Status        string
+	AmountKobo    Kobo
+	Currency      string
+	WalletID      string
+	BeneficiaryID string
+	CreatedAt     time.Time
+}
+
+type AdminUserSummary struct {
+	ID               string
+	Email            string
+	FullName         string
+	Role             UserRole
+	Country          string
+	KYCStatus        KYCStatus
+	HasSalaryAccount bool
+	EligibleForPayIn bool
+	CreatedAt        time.Time
+}
+
+type AdminPlatformStats struct {
+	TotalUsers               int
+	VerifiedUsers            int
+	UnverifiedUsers          int
+	TotalConfirmedSalaryKobo Kobo
 }
