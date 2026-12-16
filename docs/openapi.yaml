@@ -1,0 +1,384 @@
+openapi: 3.0.3
+info:
+  title: PaySplit API
+  version: 1.0.0
+  description: PaySplit salary-splitting backend API (all monetary values in integer kobo, 1 NGN = 100 kobo).
+servers:
+  - url: http://localhost:8080
+    description: Local development
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    APIError:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+    ErrorEnvelope:
+      type: object
+      required: [success, error]
+      properties:
+        success:
+          type: boolean
+          enum: [false]
+        error:
+          $ref: '#/components/schemas/APIError'
+    SuccessEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        data:
+          type: object
+    WalletCreateRequest:
+      type: object
+      required: [name, category]
+      properties:
+        name: { type: string, maxLength: 80 }
+        category: { type: string, enum: [Savings, Emergency, Rent, Bills, Education, Travel, Investment, Other] }
+        target_amount_kobo: { type: integer, format: int64, nullable: true }
+        description: { type: string, maxLength: 250 }
+    BeneficiaryCreateRequest:
+      type: object
+      required: [name, category, bank_name, bank_code, account_number]
+      properties:
+        name: { type: string, maxLength: 80 }
+        category: { type: string, enum: [Family, Personal, Rent, Utilities, Education, Bills, Other] }
+        bank_name: { type: string }
+        bank_code: { type: string }
+        account_number: { type: string, pattern: '^\d{6,20}$' }
+        account_name: { type: string }
+        narration: { type: string }
+    SplitRuleCreateRequest:
+      type: object
+      required: [name, target_type, allocation_type, priority]
+      properties:
+        name: { type: string }
+        target_type: { type: string, enum: [savings, beneficiary] }
+        wallet_id: { type: string }
+        beneficiary_id: { type: string }
+        allocation_type: { type: string, enum: [fixed, percentage] }
+        fixed_amount_kobo: { type: integer, format: int64 }
+        percentage_bps: { type: integer }
+        priority: { type: integer, minimum: 1, maximum: 10 }
+        activate: { type: boolean }
+paths:
+  /healthz:
+    get:
+      summary: Liveness check
+      responses:
+        '200': { description: OK }
+  /readyz:
+    get:
+      summary: Readiness check (pings PostgreSQL)
+      responses:
+        '200': { description: Ready }
+        '503': { description: Database unavailable }
+  /api/v1/status:
+    get:
+      summary: API status
+      responses:
+        '200': { description: OK }
+  /api/v1/me:
+    get:
+      summary: Get or create authenticated user profile
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Profile and salary account }
+        '401': { description: Unauthorized, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+  /api/v1/me/profile:
+    patch:
+      summary: Update country, phone, and expected salary day (1-31)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [country, phone]
+              properties:
+                country: { type: string, example: NG }
+                phone: { type: string, example: "08012345678" }
+                expected_salary_day: { type: integer, minimum: 1, maximum: 31, nullable: true }
+      responses:
+        '200': { description: Updated profile }
+        '400': { description: Validation error }
+  /api/v1/dashboard:
+    get:
+      summary: Customer financial dashboard (FR-21)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Dashboard summary }
+  /api/v1/wallets:
+    get:
+      summary: List user wallets
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Wallet list }
+    post:
+      summary: Create a goal/savings wallet (FR-09)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WalletCreateRequest' }
+      responses:
+        '201': { description: Created }
+        '400': { description: Validation error }
+  /api/v1/wallets/{id}:
+    get:
+      summary: Get wallet detail and linked split rule (FR-10)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Wallet detail }
+        '404': { description: Not found }
+    patch:
+      summary: Update wallet details
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Updated }
+    delete:
+      summary: Delete empty wallet with no pending allocations
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Deleted }
+        '409': { description: Wallet not empty }
+  /api/v1/wallets/{id}/move-to-main:
+    post:
+      summary: Internal move from goal wallet to main salary account (FR-11, KYC-gated)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Moved }
+        '403': { description: KYC required }
+        '422': { description: Insufficient funds or tier limit exceeded }
+  /api/v1/beneficiaries/lookup:
+    post:
+      summary: Lookup beneficiary account name via provider (503 until adapter configured)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '503': { description: Provider not configured }
+  /api/v1/beneficiaries:
+    get:
+      summary: List beneficiaries (masked account numbers)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Beneficiary list }
+    post:
+      summary: Create beneficiary (FR-12)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BeneficiaryCreateRequest' }
+      responses:
+        '201': { description: Created }
+  /api/v1/beneficiaries/{id}:
+    get:
+      summary: Get beneficiary detail (FR-13)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Beneficiary detail }
+    patch:
+      summary: Update beneficiary
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Updated }
+    delete:
+      summary: Archive beneficiary
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Deleted }
+  /api/v1/split-rules:
+    get:
+      summary: List split rules (optional status filter)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: status, in: query, schema: { type: string, enum: [draft, active, paused] } }]
+      responses:
+        '200': { description: Split rules }
+    post:
+      summary: Create split rule (one per destination, 409 with existing_rule_id)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SplitRuleCreateRequest' }
+      responses:
+        '201': { description: Created }
+        '403': { description: KYC required if activate=true }
+        '409': { description: Rule already exists for destination }
+  /api/v1/split-rules/{id}:
+    get:
+      summary: Get split rule
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Rule detail }
+    patch:
+      summary: Update split rule
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Updated }
+    delete:
+      summary: Delete split rule
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Deleted }
+  /api/v1/split-rules/{id}/activate:
+    post:
+      summary: Activate split rule (KYC-gated)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Activated }
+        '403': { description: KYC required }
+  /api/v1/split-rules/{id}/pause:
+    post:
+      summary: Pause split rule
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Paused }
+  /api/v1/split-rules/{id}/resume:
+    post:
+      summary: Resume split rule (KYC-gated)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Resumed }
+        '403': { description: KYC required }
+  /api/v1/splits/executions:
+    get:
+      summary: List split executions (FR-20)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Execution list }
+  /api/v1/splits/executions/{id}:
+    get:
+      summary: Get split execution breakdown (FR-20)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Execution detail with per-rule breakdown }
+  /api/v1/splits/run-now/preview:
+    post:
+      summary: Preview manual Run Now against unallocated confirmed salary
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Allocation preview }
+        '409': { description: No unallocated salary funds }
+  /api/v1/splits/run-now:
+    post:
+      summary: Execute manual Run Now (KYC-gated, requires Idempotency-Key)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: Idempotency-Key, in: header, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Executed }
+        '403': { description: KYC required }
+        '409': { description: No unallocated salary funds }
+  /api/v1/transactions:
+    get:
+      summary: List paginated, filterable, searchable transactions (FR-22)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: type, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: search, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer } }
+        - { name: offset, in: query, schema: { type: integer } }
+      responses:
+        '200': { description: Transaction list }
+  /api/v1/transactions/{id}:
+    get:
+      summary: Get transaction detail (FR-23)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Transaction detail }
+  /api/v1/notifications:
+    get:
+      summary: List notifications
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Notification list }
+  /api/v1/notifications/{id}/read:
+    post:
+      summary: Mark notification as read
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Marked read }
+  /api/v1/notifications/preferences:
+    get:
+      summary: Get notification preferences (FR-24)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Preferences }
+    put:
+      summary: Update notification preferences (FR-24)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Updated preferences }
+  /api/v1/kyc/start:
+    post:
+      summary: Start KYC verification (503 until provider adapter configured)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '503': { description: Provider not configured }
+  /api/v1/admin/users:
+    get:
+      summary: Admin list users with stats and eligibility (FR-30)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Platform stats and user list }
+        '403': { description: Forbidden for non-admin }
+  /api/v1/admin/users/{id}:
+    get:
+      summary: Admin user detail (FR-30/31)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: User detail }
+        '403': { description: Forbidden for non-admin }
+  /api/v1/admin/salary-transactions:
+    get:
+      summary: Admin platform-wide salary transactions (FR-31)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Salary transactions }
+        '403': { description: Forbidden for non-admin }
+  /dev/simulate-payin:
+    post:
+      summary: Development-only pay-in stub (APP_ENV=development only; 404 otherwise)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Simulated pay-in and automatic split }
+        '404': { description: Disabled outside development }
