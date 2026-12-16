@@ -19,7 +19,6 @@ import (
 
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/config"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/domain"
-	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/repository"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/service"
 )
@@ -53,7 +52,7 @@ func newTestRouterAndStore(t *testing.T, appEnv string, pinger DBPinger) (http.H
 		UnverifiedSingleTxLimitKobo: 0,
 	}
 	pcSvc := service.NewPayCycleServiceWithLimits(store, limits)
-	apiSvc := service.NewAPIService(store, pcSvc, provider.NewCountryRegionRouter(nil, nil), limits, appEnv)
+	apiSvc := service.NewAPIService(store, pcSvc, nil, limits, appEnv)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	cfg := config.Config{

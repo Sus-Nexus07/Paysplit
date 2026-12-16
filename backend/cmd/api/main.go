@@ -13,7 +13,6 @@ import (
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/config"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/domain"
 	httpapi "github.com/Sus-Nexus07/Paysplit/backend/internal/http"
-	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/repository"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/service"
 )
@@ -61,8 +60,7 @@ func main() {
 		UnverifiedSingleTxLimitKobo: domain.Kobo(cfg.UnverifiedSingleTxLimitKobo),
 	}
 	payCycleSvc := service.NewPayCycleServiceWithLimits(store, limits)
-	regionRouter := provider.NewCountryRegionRouter(nil, nil)
-	apiSvc := service.NewAPIService(store, payCycleSvc, regionRouter, limits, cfg.AppEnv)
+	apiSvc := service.NewAPIService(store, payCycleSvc, nil, limits, cfg.AppEnv)
 
 	router := httpapi.NewRouterWithDeps(cfg, logger, httpapi.RouterDeps{
 		APIService:  apiSvc,

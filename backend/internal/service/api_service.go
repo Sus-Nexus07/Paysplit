@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/domain"
-	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/repository"
 )
 
@@ -26,28 +25,33 @@ func (e *RuleConflictError) Unwrap() error {
 	return e.Err
 }
 
+// AccountLookupPort is the service-layer port for beneficiary account name resolution.
+type AccountLookupPort interface {
+	LookupAccountName(ctx context.Context, countryCode, bankCode, accountNumber string) (string, error)
+}
+
 // APIService orchestrates customer, admin, and dev API operations over PaySplitStore.
 type APIService struct {
-	store        repository.PaySplitStore
-	payCycleSvc  *PayCycleService
-	regionRouter provider.RegionRouter
-	limits       TierLimitsConfig
-	appEnv       string
+	store         repository.PaySplitStore
+	payCycleSvc   *PayCycleService
+	accountLookup AccountLookupPort
+	limits        TierLimitsConfig
+	appEnv        string
 }
 
 func NewAPIService(
 	store repository.PaySplitStore,
 	payCycleSvc *PayCycleService,
-	regionRouter provider.RegionRouter,
+	accountLookup AccountLookupPort,
 	limits TierLimitsConfig,
 	appEnv string,
 ) *APIService {
 	return &APIService{
-		store:        store,
-		payCycleSvc:  payCycleSvc,
-		regionRouter: regionRouter,
-		limits:       limits,
-		appEnv:       strings.ToLower(strings.TrimSpace(appEnv)),
+		store:         store,
+		payCycleSvc:   payCycleSvc,
+		accountLookup: accountLookup,
+		limits:        limits,
+		appEnv:        strings.ToLower(strings.TrimSpace(appEnv)),
 	}
 }
 
@@ -441,7 +445,7 @@ func (s *APIService) LookupBeneficiaryAccount(ctx context.Context, userID, bankC
 	if strings.TrimSpace(bankCode) == "" {
 		return "", fmt.Errorf("%w: bank_code is required", domain.ErrInvalidRule)
 	}
-	if s.regionRouter == nil {
+	if s.accountLookup == nil {
 		return "", domain.ErrProviderNotConfigured
 	}
 	var country string
@@ -458,10 +462,7 @@ func (s *APIService) LookupBeneficiaryAccount(ctx context.Context, userID, bankC
 	if country == "" {
 		country = "NG"
 	}
-	if _, err := s.regionRouter.SelectPaymentProvider(country); err != nil {
-		return "", domain.ErrProviderNotConfigured
-	}
-	return "", domain.ErrProviderNotConfigured
+	return s.accountLookup.LookupAccountName(ctx, country, bankCode, accountNumber)
 }
 
 // --- Split Rules (FR-14..17) ---
