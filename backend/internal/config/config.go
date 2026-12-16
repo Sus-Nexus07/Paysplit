@@ -10,13 +10,14 @@ import (
 // Config holds all runtime configuration loaded from environment variables.
 // Secrets are never hardcoded or logged.
 type Config struct {
-	Port           string
-	AppEnv         string
-	LogLevel       string
-	Debug          bool
-	FrontendOrigin string
-	AllowedOrigins []string
-	TrustedProxy   bool
+	Port              string
+	AppEnv            string
+	LogLevel          string
+	Debug             bool
+	FrontendOrigin    string
+	AllowedOrigins    []string
+	TrustedProxy      bool
+	TrustedProxyCount int
 
 	SupabaseURL            string
 	SupabaseAnonKey        string
@@ -83,6 +84,16 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	trustedProxy := strings.EqualFold(strings.TrimSpace(os.Getenv("TRUSTED_PROXY")), "true")
+	trustedProxyCount64, err := parsePositiveOrZeroInt64("TRUSTED_PROXY_COUNT", 0)
+	if err != nil {
+		return Config{}, err
+	}
+	trustedProxyCount := int(trustedProxyCount64)
+	if trustedProxy && trustedProxyCount == 0 && strings.TrimSpace(os.Getenv("TRUSTED_PROXY_COUNT")) == "" {
+		trustedProxyCount = 1
+	}
+
 	cfg := Config{
 		Port:                        getEnvOrDefault("PORT", "8080"),
 		AppEnv:                      appEnv,
@@ -90,7 +101,8 @@ func Load() (Config, error) {
 		Debug:                       debug,
 		FrontendOrigin:              frontendOrigin,
 		AllowedOrigins:              allowedOrigins,
-		TrustedProxy:                strings.EqualFold(strings.TrimSpace(os.Getenv("TRUSTED_PROXY")), "true"),
+		TrustedProxy:                trustedProxy,
+		TrustedProxyCount:           trustedProxyCount,
 		SupabaseURL:                 strings.TrimSpace(os.Getenv("SUPABASE_URL")),
 		SupabaseAnonKey:             strings.TrimSpace(os.Getenv("SUPABASE_ANON_KEY")),
 		SupabaseServiceRoleKey:      strings.TrimSpace(os.Getenv("SUPABASE_SERVICE_ROLE_KEY")),

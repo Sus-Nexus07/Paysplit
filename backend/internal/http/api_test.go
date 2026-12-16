@@ -363,3 +363,89 @@ func TestRateLimiter_Returns429(t *testing.T) {
 		t.Fatalf("expected 429 on 3rd request, got %d", rec.Code)
 	}
 }
+
+func TestRateLimiter_TrustedProxyCountAndClientIsolation(t *testing.T) {
+	const jwtSecret = "test-jwt-secret-32-chars-minimum!"
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	// 1. Default (TrustedProxyCount=0): spoofed X-Forwarded-For is ignored; RemoteAddr is used.
+	r0 := NewRouterWithDeps(config.Config{
+		AppEnv:               "development",
+		AllowedOrigins:       []string{"http://localhost:5173"},
+		SupabaseJWTSecret:    jwtSecret,
+		RateLimitPerIPPerMin: 2,
+		TrustedProxyCount:    0,
+	}, logger, RouterDeps{})
+
+	for i := 0; i < 2; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req.RemoteAddr = "10.0.0.1:1234"
+		req.Header.Set("X-Forwarded-For", "203.0.113.10")
+		rec := httptest.NewRecorder()
+		r0.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 on req %d, got %d", i+1, rec.Code)
+		}
+	}
+	// Spoofing a different X-Forwarded-For from the same RemoteAddr must still be rate-limited!
+	spoofReq := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	spoofReq.RemoteAddr = "10.0.0.1:5678"
+	spoofReq.Header.Set("X-Forwarded-For", "198.51.100.99")
+	spoofRec := httptest.NewRecorder()
+	r0.ServeHTTP(spoofRec, spoofReq)
+	if spoofRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 when spoofing XFF with TrustedProxyCount=0, got %d", spoofRec.Code)
+	}
+	// A different RemoteAddr must NOT share the bucket.
+	otherReq := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	otherReq.RemoteAddr = "10.0.0.2:1234"
+	otherRec := httptest.NewRecorder()
+	r0.ServeHTTP(otherRec, otherReq)
+	if otherRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for different client RemoteAddr, got %d", otherRec.Code)
+	}
+
+	// 2. TrustedProxyCount=1: uses rightmost hop, ignoring client-spoofed leftmost entry.
+	r1 := NewRouterWithDeps(config.Config{
+		AppEnv:               "development",
+		AllowedOrigins:       []string{"http://localhost:5173"},
+		SupabaseJWTSecret:    jwtSecret,
+		RateLimitPerIPPerMin: 1,
+		TrustedProxyCount:    1,
+	}, logger, RouterDeps{})
+
+	req1 := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	req1.RemoteAddr = "127.0.0.1:8000"
+	req1.Header.Set("X-Forwarded-For", "1.1.1.1, 203.0.113.50")
+	rec1 := httptest.NewRecorder()
+	r1.ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("expected 200 on first request, got %d", rec1.Code)
+	}
+	// Same real client (203.0.113.50) spoofing a different leftmost IP (2.2.2.2) must still hit 429.
+	req2 := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	req2.RemoteAddr = "127.0.0.1:8001"
+	req2.Header.Set("X-Forwarded-For", "2.2.2.2, 203.0.113.50")
+	rec2 := httptest.NewRecorder()
+	r1.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 for same rightmost client IP, got %d", rec2.Code)
+	}
+
+	// 3. Per-user rate limiter isolates different authenticated users.
+	ul := NewRateLimiter(1, time.Minute)
+	h := RequireAuth(AuthConfig{JWTSecret: jwtSecret}, logger)(ul.MiddlewareByUser()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		WriteJSON(w, http.StatusOK, map[string]string{"ok": "true"})
+	})))
+	tokA := makeTestHS256Token(jwtSecret, "user_rl_a", "a@example.com", "user")
+	tokB := makeTestHS256Token(jwtSecret, "user_rl_b", "b@example.com", "user")
+	if rec := doReq(h, http.MethodGet, "/test", tokA, nil, nil); rec.Code != http.StatusOK {
+		t.Fatalf("user A first req expected 200, got %d", rec.Code)
+	}
+	if rec := doReq(h, http.MethodGet, "/test", tokA, nil, nil); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("user A second req expected 429, got %d", rec.Code)
+	}
+	if rec := doReq(h, http.MethodGet, "/test", tokB, nil, nil); rec.Code != http.StatusOK {
+		t.Fatalf("user B first req expected 200 (separate bucket), got %d", rec.Code)
+	}
+}

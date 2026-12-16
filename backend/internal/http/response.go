@@ -95,6 +95,8 @@ func WriteDomainErrorCtx(ctx context.Context, w http.ResponseWriter, logger *slo
 		WriteError(w, http.StatusUnprocessableEntity, "TIER_LIMIT_EXCEEDED", err.Error())
 	case errors.Is(err, domain.ErrNotFound):
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "Resource not found")
+	case errors.Is(err, domain.ErrIdempotencyConflict):
+		WriteError(w, http.StatusConflict, "IDEMPOTENCY_KEY_CONFLICT", "Idempotency-Key reused with a different request payload")
 	case errors.Is(err, domain.ErrRuleAlreadyExists):
 		WriteError(w, http.StatusConflict, "RULE_ALREADY_EXISTS", "This destination already has a split rule")
 	case errors.Is(err, domain.ErrWalletNotEmpty):

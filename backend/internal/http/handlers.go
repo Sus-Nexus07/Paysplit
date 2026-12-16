@@ -1,6 +1,11 @@
 package httpapi
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -171,23 +176,43 @@ func (h *apiHandlers) moveWalletToMain(w http.ResponseWriter, r *http.Request) {
 	u, _ := UserFromContext(r.Context())
 	walletID := r.PathValue("id")
 	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
-	var req struct {
-		AmountKobo domain.Kobo `json:"amount_kobo"`
-	}
-	if err := decodeJSONBody(w, r, &req); err != nil {
+	rawBody, reqHash, err := readBodyAndHash(w, r)
+	if err != nil {
 		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "Invalid request payload")
 		return
 	}
-	ltx, err := h.svc.MoveWalletToMain(r.Context(), u.UserID, walletID, req.AmountKobo, idemKey)
+	var req struct {
+		AmountKobo domain.Kobo `json:"amount_kobo"`
+	}
+	if err := decodeJSONBytes(rawBody, &req); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "Invalid request payload")
+		return
+	}
+
+	endpoint := "POST:/api/v1/wallets/" + walletID + "/move-to-main"
+	statusCode, respBody, replayed, err := h.svc.RunIdempotent(r.Context(), u.UserID, endpoint, idemKey, reqHash, func(tx repository.TxStore) (int, []byte, error) {
+		ltx, err := h.svc.MoveWalletToMainTx(r.Context(), tx, u.UserID, walletID, req.AmountKobo, idemKey)
+		if err != nil {
+			return 0, nil, err
+		}
+		b, err := json.Marshal(APIResponse{
+			Success: true,
+			Data: map[string]any{
+				"transaction_id": ltx.ID,
+				"reference":      ltx.Reference,
+				"description":    ltx.Description,
+			},
+		})
+		return http.StatusOK, b, err
+	})
 	if err != nil {
 		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
 		return
 	}
-	WriteJSON(w, http.StatusOK, map[string]any{
-		"transaction_id": ltx.ID,
-		"reference":      ltx.Reference,
-		"description":    ltx.Description,
-	})
+	if replayed {
+		w.Header().Set("Idempotent-Replayed", "true")
+	}
+	writeRawJSON(w, statusCode, respBody)
 }
 
 func (h *apiHandlers) lookupBeneficiary(w http.ResponseWriter, r *http.Request) {
@@ -459,12 +484,27 @@ func (h *apiHandlers) previewRunNow(w http.ResponseWriter, r *http.Request) {
 func (h *apiHandlers) executeRunNow(w http.ResponseWriter, r *http.Request) {
 	u, _ := UserFromContext(r.Context())
 	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
-	res, err := h.svc.ExecuteRunNow(r.Context(), u.UserID, idemKey)
+	_, reqHash, err := readBodyAndHash(w, r)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "Invalid request payload")
+		return
+	}
+	statusCode, respBody, replayed, err := h.svc.RunIdempotent(r.Context(), u.UserID, "POST:/api/v1/splits/run-now", idemKey, reqHash, func(tx repository.TxStore) (int, []byte, error) {
+		res, err := h.svc.ExecuteRunNowTx(r.Context(), tx, u.UserID, idemKey)
+		if err != nil {
+			return 0, nil, err
+		}
+		b, err := json.Marshal(APIResponse{Success: true, Data: res})
+		return http.StatusOK, b, err
+	})
 	if err != nil {
 		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
 		return
 	}
-	WriteJSON(w, http.StatusOK, res)
+	if replayed {
+		w.Header().Set("Idempotent-Replayed", "true")
+	}
+	writeRawJSON(w, statusCode, respBody)
 }
 
 func (h *apiHandlers) listTransactions(w http.ResponseWriter, r *http.Request) {
@@ -649,6 +689,16 @@ func (h *apiHandlers) adminListSalaryTransactions(w http.ResponseWriter, r *http
 	})
 }
 
+func (h *apiHandlers) adminReconcileLedger(w http.ResponseWriter, r *http.Request) {
+	u, _ := UserFromContext(r.Context())
+	report, err := h.svc.AdminReconcileLedger(r.Context(), u.UserID)
+	if err != nil {
+		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, report)
+}
+
 func (h *apiHandlers) devSimulatePayIn(w http.ResponseWriter, r *http.Request) {
 	u, _ := UserFromContext(r.Context())
 	var req struct {
@@ -716,4 +766,37 @@ func parsePagination(r *http.Request) (int, int) {
 		}
 	}
 	return limit, offset
+}
+
+func readBodyAndHash(w http.ResponseWriter, r *http.Request) ([]byte, string, error) {
+	if r.Body == nil {
+		sum := sha256.Sum256(nil)
+		return nil, hex.EncodeToString(sum[:]), nil
+	}
+	limited := http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	raw, err := io.ReadAll(limited)
+	if err != nil {
+		return nil, "", err
+	}
+	trimmed := bytes.TrimSpace(raw)
+	sum := sha256.Sum256(trimmed)
+	return trimmed, hex.EncodeToString(sum[:]), nil
+}
+
+func decodeJSONBytes(raw []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+
+func writeRawJSON(w http.ResponseWriter, status int, body []byte) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
 }

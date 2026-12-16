@@ -375,6 +375,13 @@ paths:
       responses:
         '200': { description: Salary transactions }
         '403': { description: Forbidden for non-admin }
+  /api/v1/admin/reconciliation:
+    get:
+      summary: Admin ledger-to-projection reconciliation report (audited)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Reconciliation report with any balance mismatches }
+        '403': { description: Forbidden for non-admin }
   /dev/simulate-payin:
     post:
       summary: Development-only pay-in stub (APP_ENV=development only; 404 otherwise)

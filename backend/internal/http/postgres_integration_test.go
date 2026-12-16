@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -124,6 +125,23 @@ func assertLedgerInvariants(t *testing.T, pool *pgxpool.Pool) {
 			t.Fatalf("money conservation violated for user %s: salary_in=%d, wallet_avail=%d + wallet_reserved=%d + transfers=%d = %d",
 				uid, salaryIn, walletAvail, walletReserved, transfersOut, totalOut)
 		}
+	}
+
+	// Verify full ledger-to-projection reconciliation (Task C2/C3).
+	store := repository.NewPostgresStore(pool)
+	var report domain.ReconciliationReport
+	if err := store.WithTx(ctx, func(tx repository.TxStore) error {
+		r, err := tx.ReconcileLedger(ctx)
+		if err != nil {
+			return err
+		}
+		report = r
+		return nil
+	}); err != nil {
+		t.Fatalf("ReconcileLedger failed: %v", err)
+	}
+	if report.UnbalancedTxCount != 0 || report.MismatchCount != 0 {
+		t.Fatalf("ReconcileLedger reported mismatches: %+v", report)
 	}
 }
 
@@ -681,6 +699,7 @@ func TestPG_Scenario5_AdminEndpointsAndAuditImmutability(t *testing.T) {
 		"/api/v1/admin/users",
 		"/api/v1/admin/users/" + custID,
 		"/api/v1/admin/salary-transactions",
+		"/api/v1/admin/reconciliation",
 	} {
 		if rec := doReq(router, http.MethodGet, p, custToken, nil, nil); rec.Code != http.StatusForbidden {
 			t.Fatalf("customer %s expected 403, got %d", p, rec.Code)
@@ -692,9 +711,20 @@ func TestPG_Scenario5_AdminEndpointsAndAuditImmutability(t *testing.T) {
 		"/api/v1/admin/users",
 		"/api/v1/admin/users/" + custID,
 		"/api/v1/admin/salary-transactions",
+		"/api/v1/admin/reconciliation",
 	} {
-		if rec := doReq(router, http.MethodGet, p, adminToken, nil, nil); rec.Code != http.StatusOK {
+		rec := doReq(router, http.MethodGet, p, adminToken, nil, nil)
+		if rec.Code != http.StatusOK {
 			t.Fatalf("admin %s expected 200, got %d: %s", p, rec.Code, rec.Body.String())
+		}
+		if p == "/api/v1/admin/reconciliation" {
+			var reconResp struct {
+				Data domain.ReconciliationReport `json:"data"`
+			}
+			_ = json.Unmarshal(rec.Body.Bytes(), &reconResp)
+			if reconResp.Data.MismatchCount != 0 || reconResp.Data.UnbalancedTxCount != 0 {
+				t.Fatalf("expected clean reconciliation report, got %+v", reconResp.Data)
+			}
 		}
 	}
 
@@ -702,8 +732,8 @@ func TestPG_Scenario5_AdminEndpointsAndAuditImmutability(t *testing.T) {
 	if err := pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM audit_logs WHERE user_id = $1 AND action LIKE 'admin_%'`, adminID).Scan(&auditCount); err != nil {
 		t.Fatalf("count audit_logs: %v", err)
 	}
-	if auditCount != 3 {
-		t.Fatalf("expected 3 audit_logs rows, got %d", auditCount)
+	if auditCount != 4 {
+		t.Fatalf("expected 4 audit_logs rows, got %d", auditCount)
 	}
 
 	// audit_logs cannot be updated or deleted.
@@ -715,4 +745,216 @@ func TestPG_Scenario5_AdminEndpointsAndAuditImmutability(t *testing.T) {
 	}
 
 	assertLedgerInvariants(t, pool)
+}
+
+func TestPG_Traceability_MultiPaymentRunNow(t *testing.T) {
+	router, pool, _, secret := newPGTestRouter(t, "development")
+	userID := repository.NewUUID()
+	token := makeTestHS256Token(secret, userID, "trace.pg@example.com", "user")
+
+	_ = doReq(router, http.MethodGet, "/api/v1/me", token, nil, nil)
+	_, _ = pool.Exec(context.Background(), `UPDATE profiles SET kyc_status = 'approved' WHERE id = $1`, userID)
+	_, _ = pool.Exec(context.Background(), `
+		INSERT INTO collection_accounts (id, user_id, provider, account_number, bank_name, account_name, provider_reference)
+		VALUES ($1, $2, 'hepaid', $3, 'Test Bank', 'Trace User', $4)
+	`, repository.NewUUID(), userID, userID[:10], "ref_"+userID[:8])
+
+	wRec := doReq(router, http.MethodPost, "/api/v1/wallets", token, map[string]any{"name": "House", "category": "Savings"}, nil)
+	var wBody struct {
+		Data domain.Wallet `json:"data"`
+	}
+	_ = json.Unmarshal(wRec.Body.Bytes(), &wBody)
+
+	bRec := doReq(router, http.MethodPost, "/api/v1/beneficiaries", token, map[string]any{
+		"name": "Mom", "category": "Family", "bank_name": "GTB", "bank_code": "058", "account_number": "0123456789",
+	}, nil)
+	var bBody struct {
+		Data domain.Beneficiary `json:"data"`
+	}
+	_ = json.Unmarshal(bRec.Body.Bytes(), &bBody)
+
+	rSav := doReq(router, http.MethodPost, "/api/v1/split-rules", token, map[string]any{
+		"name": "House 10%", "target_type": "savings", "wallet_id": wBody.Data.ID,
+		"allocation_type": "percentage", "percentage_bps": 1000, "priority": 1, "activate": false,
+	}, nil)
+	var rSavBody struct {
+		Data domain.SplitRule `json:"data"`
+	}
+	_ = json.Unmarshal(rSav.Body.Bytes(), &rSavBody)
+
+	rBen := doReq(router, http.MethodPost, "/api/v1/split-rules", token, map[string]any{
+		"name": "Mom 20k", "target_type": "beneficiary", "beneficiary_id": bBody.Data.ID,
+		"allocation_type": "fixed", "fixed_amount_kobo": domain.NairaToKobo(20_000), "priority": 2, "activate": false,
+	}, nil)
+	var rBenBody struct {
+		Data domain.SplitRule `json:"data"`
+	}
+	_ = json.Unmarshal(rBen.Body.Bytes(), &rBenBody)
+
+	// Two payments arrive while rules are draft.
+	_ = doReq(router, http.MethodPost, "/dev/simulate-payin", token, map[string]any{"amount_kobo": domain.NairaToKobo(100_000)}, nil)
+	_ = doReq(router, http.MethodPost, "/dev/simulate-payin", token, map[string]any{"amount_kobo": domain.NairaToKobo(150_000)}, nil)
+
+	// Activate rules and execute Run Now across both payments.
+	_ = doReq(router, http.MethodPost, "/api/v1/split-rules/"+rSavBody.Data.ID+"/activate", token, nil, nil)
+	_ = doReq(router, http.MethodPost, "/api/v1/split-rules/"+rBenBody.Data.ID+"/activate", token, nil, nil)
+
+	rnRec := doReq(router, http.MethodPost, "/api/v1/splits/run-now", token, nil, map[string]string{"Idempotency-Key": "trace_rn_1"})
+	if rnRec.Code != http.StatusOK {
+		t.Fatalf("Run Now failed: %d %s", rnRec.Code, rnRec.Body.String())
+	}
+
+	// Prove traceability (FR-28): every manual pay_cycle, allocation, and transfer traces
+	// to its originating incoming_payments (via pay_cycle_payments) and split_rule_id.
+	var linkedPayments int
+	if err := pool.QueryRow(context.Background(), `
+		SELECT COUNT(DISTINCT pcp.incoming_payment_id)
+		FROM pay_cycles pc
+		JOIN pay_cycle_payments pcp ON pcp.pay_cycle_id = pc.id
+		WHERE pc.user_id = $1 AND pc.trigger_type = 'manual'
+	`, userID).Scan(&linkedPayments); err != nil {
+		t.Fatalf("query pay_cycle_payments: %v", err)
+	}
+	if linkedPayments != 2 {
+		t.Fatalf("expected manual Run Now cycle to trace to 2 incoming payments, got %d", linkedPayments)
+	}
+
+	var untraceableAllocs int
+	if err := pool.QueryRow(context.Background(), `
+		SELECT COUNT(*)
+		FROM pay_cycle_allocations pca
+		LEFT JOIN pay_cycle_payments pcp ON pcp.pay_cycle_id = pca.pay_cycle_id
+		WHERE pca.user_id = $1 AND (pca.split_rule_id IS NULL OR pcp.incoming_payment_id IS NULL)
+	`, userID).Scan(&untraceableAllocs); err != nil {
+		t.Fatalf("query allocation traceability: %v", err)
+	}
+	if untraceableAllocs != 0 {
+		t.Fatalf("found %d untraceable allocations", untraceableAllocs)
+	}
+
+	var untraceableTransfers int
+	if err := pool.QueryRow(context.Background(), `
+		SELECT COUNT(*)
+		FROM transfers t
+		LEFT JOIN pay_cycle_payments pcp ON pcp.pay_cycle_id = t.pay_cycle_id
+		WHERE t.user_id = $1 AND (t.split_rule_id IS NULL OR pcp.incoming_payment_id IS NULL)
+	`, userID).Scan(&untraceableTransfers); err != nil {
+		t.Fatalf("query transfer traceability: %v", err)
+	}
+	if untraceableTransfers != 0 {
+		t.Fatalf("found %d untraceable transfers", untraceableTransfers)
+	}
+
+	assertLedgerInvariants(t, pool)
+}
+
+func TestPG_IdempotencyKey_PersistenceReplayAndConflict(t *testing.T) {
+	router, pool, _, secret := newPGTestRouter(t, "development")
+	userID := repository.NewUUID()
+	token := makeTestHS256Token(secret, userID, "idem.pg@example.com", "user")
+
+	_ = doReq(router, http.MethodGet, "/api/v1/me", token, nil, nil)
+	_, _ = pool.Exec(context.Background(), `UPDATE profiles SET kyc_status = 'approved' WHERE id = $1`, userID)
+	_, _ = pool.Exec(context.Background(), `
+		INSERT INTO collection_accounts (id, user_id, provider, account_number, bank_name, account_name, provider_reference)
+		VALUES ($1, $2, 'hepaid', $3, 'Test Bank', 'Idem User', $4)
+	`, repository.NewUUID(), userID, userID[:10], "ref_"+userID[:8])
+
+	wRec := doReq(router, http.MethodPost, "/api/v1/wallets", token, map[string]any{"name": "Stash", "category": "Savings"}, nil)
+	var wBody struct {
+		Data domain.Wallet `json:"data"`
+	}
+	_ = json.Unmarshal(wRec.Body.Bytes(), &wBody)
+
+	_ = doReq(router, http.MethodPost, "/api/v1/split-rules", token, map[string]any{
+		"name": "Stash 50%", "target_type": "savings", "wallet_id": wBody.Data.ID,
+		"allocation_type": "percentage", "percentage_bps": 5000, "priority": 1, "activate": true,
+	}, nil)
+
+	_ = doReq(router, http.MethodPost, "/dev/simulate-payin", token, map[string]any{"amount_kobo": domain.NairaToKobo(100_000)}, nil)
+
+	// 1. Move 10,000 NGN from Stash -> Main with Idempotency-Key "mv_key_1".
+	mv1 := doReq(router, http.MethodPost, "/api/v1/wallets/"+wBody.Data.ID+"/move-to-main", token,
+		map[string]any{"amount_kobo": domain.NairaToKobo(10_000)},
+		map[string]string{"Idempotency-Key": "mv_key_1"},
+	)
+	if mv1.Code != http.StatusOK {
+		t.Fatalf("first move-to-main failed: %d %s", mv1.Code, mv1.Body.String())
+	}
+
+	// 2. Replay with same key & same body -> returns stored response with Idempotent-Replayed: true.
+	mv2 := doReq(router, http.MethodPost, "/api/v1/wallets/"+wBody.Data.ID+"/move-to-main", token,
+		map[string]any{"amount_kobo": domain.NairaToKobo(10_000)},
+		map[string]string{"Idempotency-Key": "mv_key_1"},
+	)
+	if mv2.Code != http.StatusOK || mv2.Header().Get("Idempotent-Replayed") != "true" {
+		t.Fatalf("expected replayed 200 with Idempotent-Replayed=true, got %d header=%q body=%s",
+			mv2.Code, mv2.Header().Get("Idempotent-Replayed"), mv2.Body.String())
+	}
+	var obj1, obj2 map[string]any
+	if err := json.Unmarshal(mv1.Body.Bytes(), &obj1); err != nil {
+		t.Fatalf("unmarshal mv1: %v", err)
+	}
+	if err := json.Unmarshal(mv2.Body.Bytes(), &obj2); err != nil {
+		t.Fatalf("unmarshal mv2: %v", err)
+	}
+	if !reflect.DeepEqual(obj1, obj2) {
+		t.Fatalf("replayed body mismatch: %s vs %s", mv1.Body.String(), mv2.Body.String())
+	}
+
+	// 3. Reuse same key with DIFFERENT body -> 409 IDEMPOTENCY_KEY_CONFLICT.
+	mvConflict := doReq(router, http.MethodPost, "/api/v1/wallets/"+wBody.Data.ID+"/move-to-main", token,
+		map[string]any{"amount_kobo": domain.NairaToKobo(20_000)},
+		map[string]string{"Idempotency-Key": "mv_key_1"},
+	)
+	if mvConflict.Code != http.StatusConflict {
+		t.Fatalf("expected 409 IDEMPOTENCY_KEY_CONFLICT, got %d: %s", mvConflict.Code, mvConflict.Body.String())
+	}
+
+	// Verify wallet only moved 10,000 NGN once (50k - 10k = 40k).
+	var stashAvail domain.Kobo
+	if err := pool.QueryRow(context.Background(), `SELECT available_kobo FROM wallets WHERE id = $1`, wBody.Data.ID).Scan(&stashAvail); err != nil {
+		t.Fatalf("query wallet: %v", err)
+	}
+	if stashAvail != domain.NairaToKobo(40_000) {
+		t.Fatalf("expected 40000 NGN remaining, got %s", stashAvail.FormatNaira())
+	}
+
+	// 4. Cannot delete non-empty wallet (B5).
+	delNonEmpty := doReq(router, http.MethodDelete, "/api/v1/wallets/"+wBody.Data.ID, token, nil, nil)
+	if delNonEmpty.Code != http.StatusConflict {
+		t.Fatalf("expected 409 deleting non-empty wallet, got %d: %s", delNonEmpty.Code, delNonEmpty.Body.String())
+	}
+
+	assertLedgerInvariants(t, pool)
+}
+
+func TestPG_SQLInjection_SearchAndFilters(t *testing.T) {
+	router, pool, _, secret := newPGTestRouter(t, "development")
+	adminID := repository.NewUUID()
+	token := makeTestHS256Token(secret, adminID, "sqli.pg@example.com", "user")
+
+	_ = doReq(router, http.MethodGet, "/api/v1/me", token, nil, nil)
+	_, _ = pool.Exec(context.Background(), `UPDATE profiles SET role = 'admin', kyc_status = 'approved' WHERE id = $1`, adminID)
+
+	payloads := []string{
+		"' OR '1'='1",
+		"'; DROP TABLE profiles; --",
+		"1 UNION SELECT id, email FROM profiles --",
+	}
+	for _, p := range payloads {
+		txRec := doReq(router, http.MethodGet, "/api/v1/transactions?search="+strings.ReplaceAll(p, " ", "%20")+"&type=salary_in&status=posted", token, nil, nil)
+		if txRec.Code != http.StatusOK {
+			t.Fatalf("transactions search injection payload %q returned %d: %s", p, txRec.Code, txRec.Body.String())
+		}
+		adminRec := doReq(router, http.MethodGet, "/api/v1/admin/users?search="+strings.ReplaceAll(p, " ", "%20")+"&kyc_status=approved", token, nil, nil)
+		if adminRec.Code != http.StatusOK {
+			t.Fatalf("admin users search injection payload %q returned %d: %s", p, adminRec.Code, adminRec.Body.String())
+		}
+	}
+
+	var profileCount int
+	if err := pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM profiles`).Scan(&profileCount); err != nil || profileCount == 0 {
+		t.Fatalf("profiles table integrity check failed: count=%d err=%v", profileCount, err)
+	}
 }

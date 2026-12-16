@@ -219,10 +219,10 @@ func (rl *RateLimiter) allow(key string, now time.Time) bool {
 	return true
 }
 
-func (rl *RateLimiter) MiddlewareByIP(trustedProxy bool) func(http.Handler) http.Handler {
+func (rl *RateLimiter) MiddlewareByIP(trustedProxyCount int) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ip := clientIP(r, trustedProxy)
+			ip := clientIP(r, trustedProxyCount)
 			if !rl.allow("ip:"+ip, time.Now().UTC()) {
 				w.Header().Set("Retry-After", "60")
 				WriteError(w, http.StatusTooManyRequests, "RATE_LIMIT_EXCEEDED", "Too many requests; please retry later")
@@ -248,11 +248,28 @@ func (rl *RateLimiter) MiddlewareByUser() func(http.Handler) http.Handler {
 	}
 }
 
-func clientIP(r *http.Request, trustedProxy bool) string {
-	if trustedProxy {
+// clientIP resolves the client IP for rate limiting.
+// When trustedProxyCount <= 0 (default), X-Forwarded-For is ignored and RemoteAddr is used.
+// When trustedProxyCount > 0, the IP at len(xff)-trustedProxyCount is selected (ignoring
+// leftmost client-spoofed entries) and validated with net.ParseIP.
+func clientIP(r *http.Request, trustedProxyCount int) string {
+	if trustedProxyCount > 0 {
 		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-			if parts := strings.Split(xff, ","); len(parts) > 0 {
-				return strings.TrimSpace(parts[0])
+			rawParts := strings.Split(xff, ",")
+			var parts []string
+			for _, p := range rawParts {
+				if trimmed := strings.TrimSpace(p); trimmed != "" {
+					parts = append(parts, trimmed)
+				}
+			}
+			if len(parts) > 0 {
+				idx := len(parts) - trustedProxyCount
+				if idx < 0 {
+					idx = 0
+				}
+				if ip := net.ParseIP(parts[idx]); ip != nil {
+					return ip.String()
+				}
 			}
 		}
 	}

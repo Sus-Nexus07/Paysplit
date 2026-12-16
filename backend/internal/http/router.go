@@ -131,6 +131,7 @@ func NewRouterWithDeps(cfg config.Config, logger *slog.Logger, deps RouterDeps) 
 		mux.Handle("GET /api/v1/admin/users", protectAdmin(h.adminListUsers))
 		mux.Handle("GET /api/v1/admin/users/{id}", protectAdmin(h.adminGetUserDetail))
 		mux.Handle("GET /api/v1/admin/salary-transactions", protectAdmin(h.adminListSalaryTransactions))
+		mux.Handle("GET /api/v1/admin/reconciliation", protectAdmin(h.adminReconcileLedger))
 
 		// Development-only pay-in stub (returns 404 in any non-development environment)
 		if cfg.AppEnv == "development" {
@@ -153,8 +154,12 @@ func NewRouterWithDeps(cfg config.Config, logger *slog.Logger, deps RouterDeps) 
 		origins = []string{cfg.FrontendOrigin}
 	}
 
+	proxyHops := cfg.TrustedProxyCount
+	if proxyHops == 0 && cfg.TrustedProxy {
+		proxyHops = 1
+	}
 	var handler http.Handler = root
-	handler = ipLimiter.MiddlewareByIP(cfg.TrustedProxy)(handler)
+	handler = ipLimiter.MiddlewareByIP(proxyHops)(handler)
 	handler = RequestLogger(logger)(handler)
 	handler = CORS(origins)(handler)
 	handler = SecurityHeaders(cfg)(handler)
