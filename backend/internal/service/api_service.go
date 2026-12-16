@@ -951,22 +951,10 @@ func (s *APIService) ExecuteRunNow(ctx context.Context, userID, idempotencyKey s
 			}
 		}
 
-		// Mark consumed unallocated salary on incoming_payments so it cannot be re-split.
-		toConsume := allocatedKobo
+		// Mark all evaluated incoming_payments as split so concurrent/subsequent Run Now calls cannot re-split them.
 		for _, p := range payments {
-			if toConsume <= 0 {
-				break
-			}
-			rem := p.AmountKobo - p.AllocatedKobo
-			take := rem
-			if toConsume < take {
-				take = toConsume
-			}
-			if take > 0 {
-				if err := tx.UpdateIncomingPaymentAllocated(ctx, userID, p.ID, p.AllocatedKobo+take); err != nil {
-					return err
-				}
-				toConsume -= take
+			if err := tx.UpdateIncomingPaymentAllocated(ctx, userID, p.ID, p.AmountKobo); err != nil {
+				return err
 			}
 		}
 

@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/domain"
+	"github.com/Sus-Nexus07/Paysplit/backend/internal/service"
 )
+
+const maxRequestBodyBytes int64 = 1 << 20 // 1 MiB
 
 type APIResponse struct {
 	Success bool      `json:"success"`
@@ -17,8 +21,9 @@ type APIResponse struct {
 }
 
 type APIError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code    string         `json:"code"`
+	Message string         `json:"message"`
+	Details map[string]any `json:"details,omitempty"`
 }
 
 func WriteJSON(w http.ResponseWriter, status int, data any) {
@@ -31,6 +36,10 @@ func WriteJSON(w http.ResponseWriter, status int, data any) {
 }
 
 func WriteError(w http.ResponseWriter, status int, code, message string) {
+	WriteErrorWithDetails(w, status, code, message, nil)
+}
+
+func WriteErrorWithDetails(w http.ResponseWriter, status int, code, message string, details map[string]any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(APIResponse{
@@ -38,8 +47,22 @@ func WriteError(w http.ResponseWriter, status int, code, message string) {
 		Error: &APIError{
 			Code:    code,
 			Message: message,
+			Details: details,
 		},
 	})
+}
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return errors.New("request body must contain a single JSON object")
+	}
+	return nil
 }
 
 // WriteDomainError maps domain errors to safe HTTP status codes and messages
@@ -51,6 +74,14 @@ func WriteDomainError(w http.ResponseWriter, logger *slog.Logger, err error) {
 // WriteDomainErrorCtx maps domain errors to safe HTTP status codes and messages,
 // logging internal errors server-side with the request ID from ctx or response headers.
 func WriteDomainErrorCtx(ctx context.Context, w http.ResponseWriter, logger *slog.Logger, err error) {
+	var ruleConflict *service.RuleConflictError
+	if errors.As(err, &ruleConflict) {
+		WriteErrorWithDetails(w, http.StatusConflict, "RULE_ALREADY_EXISTS", "This destination already has a split rule", map[string]any{
+			"existing_rule_id": ruleConflict.ExistingRuleID,
+		})
+		return
+	}
+
 	switch {
 	case errors.Is(err, domain.ErrInvalidAmount), errors.Is(err, domain.ErrInvalidRule):
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
@@ -59,9 +90,17 @@ func WriteDomainErrorCtx(ctx context.Context, w http.ResponseWriter, logger *slo
 	case errors.Is(err, domain.ErrForbidden):
 		WriteError(w, http.StatusForbidden, "FORBIDDEN", "You do not have permission to access this resource")
 	case errors.Is(err, domain.ErrKYCRequired):
-		WriteError(w, http.StatusForbidden, "KYC_REQUIRED", "KYC verification must be completed before executing beneficiary disbursements")
+		WriteError(w, http.StatusForbidden, "KYC_REQUIRED", "KYC verification must be completed before performing this action")
+	case errors.Is(err, domain.ErrTierLimitExceeded):
+		WriteError(w, http.StatusUnprocessableEntity, "TIER_LIMIT_EXCEEDED", err.Error())
 	case errors.Is(err, domain.ErrNotFound):
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "Resource not found")
+	case errors.Is(err, domain.ErrRuleAlreadyExists):
+		WriteError(w, http.StatusConflict, "RULE_ALREADY_EXISTS", "This destination already has a split rule")
+	case errors.Is(err, domain.ErrWalletNotEmpty):
+		WriteError(w, http.StatusConflict, "WALLET_NOT_EMPTY", "Wallet cannot be deleted with a non-zero balance or pending transactions")
+	case errors.Is(err, domain.ErrNoUnallocatedFunds):
+		WriteError(w, http.StatusConflict, "NO_UNALLOCATED_FUNDS", "No unallocated salary funds are available to split")
 	case errors.Is(err, domain.ErrConflict), errors.Is(err, domain.ErrDuplicateEvent), errors.Is(err, domain.ErrDuplicatePayCycle):
 		if logger != nil {
 			reqID := RequestIDFromContext(ctx)
@@ -77,6 +116,8 @@ func WriteDomainErrorCtx(ctx context.Context, w http.ResponseWriter, logger *slo
 		WriteError(w, http.StatusConflict, "CONFLICT", "Resource conflict")
 	case errors.Is(err, domain.ErrInsufficientFunds):
 		WriteError(w, http.StatusUnprocessableEntity, "INSUFFICIENT_FUNDS", "Insufficient funds for this operation")
+	case errors.Is(err, domain.ErrProviderNotConfigured):
+		WriteError(w, http.StatusServiceUnavailable, "PROVIDER_NOT_CONFIGURED", "Provider not configured")
 	case errors.Is(err, domain.ErrProviderUnavailable):
 		WriteError(w, http.StatusBadGateway, "PROVIDER_UNAVAILABLE", "External service is temporarily unavailable")
 	default:

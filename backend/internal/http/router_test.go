@@ -44,6 +44,7 @@ func TestHealthAndStatusRoutes(t *testing.T) {
 
 	t.Run("OPTIONS preflight sets CORS headers", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodOptions, "/api/v1/status", nil)
+		req.Header.Set("Origin", "http://localhost:5173")
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 

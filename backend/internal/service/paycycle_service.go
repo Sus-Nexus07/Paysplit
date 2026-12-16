@@ -314,14 +314,9 @@ func (s *PayCycleService) ProcessIncomingSalary(ctx context.Context, in ProcessS
 				return err
 			}
 		}
-		if allocatedKobo > 0 {
-			newAllocated := payment.AllocatedKobo + allocatedKobo
-			if newAllocated > payment.AmountKobo {
-				newAllocated = payment.AmountKobo
-			}
-			if err := tx.UpdateIncomingPaymentAllocated(ctx, in.UserID, payment.ID, newAllocated); err != nil {
-				return err
-			}
+		// Mark the incoming payment as split so manual Run Now cannot re-split it.
+		if err := tx.UpdateIncomingPaymentAllocated(ctx, in.UserID, payment.ID, payment.AmountKobo); err != nil {
+			return err
 		}
 
 		if err := tx.UpdateWalletBalances(ctx, mainWallet); err != nil {

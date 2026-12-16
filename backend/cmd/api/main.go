@@ -11,23 +11,30 @@ import (
 	"time"
 
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/config"
+	"github.com/Sus-Nexus07/Paysplit/backend/internal/domain"
 	httpapi "github.com/Sus-Nexus07/Paysplit/backend/internal/http"
+	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/repository"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/service"
 )
 
 func main() {
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
-		Level: slog.LevelInfo,
-	}))
-
 	cfg, err := config.Load()
 	if err != nil {
-		logger.Error("failed to load configuration", "error", err)
+		slog.New(slog.NewJSONHandler(os.Stdout, nil)).Error("failed to load configuration", "error", err)
 		os.Exit(1)
 	}
 
-	var payCycleSvc *service.PayCycleService
+	logLevel := slog.LevelInfo
+	if cfg.Debug && cfg.AppEnv != "production" {
+		logLevel = slog.LevelDebug
+	}
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+		Level: logLevel,
+	}))
+
+	var store repository.PaySplitStore
+	var pinger httpapi.DBPinger
 	if cfg.DatabaseURL != "" {
 		pool, err := repository.NewPostgresPool(context.Background(), cfg.DatabaseURL)
 		if err != nil {
@@ -36,19 +43,34 @@ func main() {
 		}
 		defer pool.Close()
 
-		store := repository.NewPostgresStore(pool)
-		payCycleSvc = service.NewPayCycleService(store)
+		pgStore := repository.NewPostgresStore(pool)
+		store = pgStore
+		pinger = pgStore
 		logger.Info("connected to PostgreSQL database pool")
 	} else {
 		if cfg.AppEnv == "production" {
 			logger.Error("DATABASE_URL is required in production")
 			os.Exit(1)
 		}
-		logger.Warn("DATABASE_URL is not set; starting API without PostgreSQL persistence")
+		logger.Warn("DATABASE_URL is not set; starting API with in-memory store (non-production)")
+		store = repository.NewMemoryStore()
 	}
 
-	router := httpapi.NewRouter(cfg, logger, payCycleSvc)
+	limits := service.TierLimitsConfig{
+		VerifiedSingleTxLimitKobo:   domain.Kobo(cfg.VerifiedSingleTxLimitKobo),
+		UnverifiedSingleTxLimitKobo: domain.Kobo(cfg.UnverifiedSingleTxLimitKobo),
+	}
+	payCycleSvc := service.NewPayCycleServiceWithLimits(store, limits)
+	regionRouter := provider.NewCountryRegionRouter(nil, nil)
+	apiSvc := service.NewAPIService(store, payCycleSvc, regionRouter, limits, cfg.AppEnv)
 
+	router := httpapi.NewRouterWithDeps(cfg, logger, httpapi.RouterDeps{
+		APIService:  apiSvc,
+		PayCycleSvc: payCycleSvc,
+		DBPinger:    pinger,
+	})
+
+	// Explicit http.Server timeouts and header limits to mitigate slowloris and unbounded header attacks.
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           router,
@@ -56,6 +78,7 @@ func main() {
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20, // 1 MiB
 	}
 
 	errCh := make(chan error, 1)

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"time"
@@ -9,8 +10,26 @@ import (
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/service"
 )
 
+// DBPinger checks database connectivity for readiness probes.
+type DBPinger interface {
+	Ping(ctx context.Context) error
+}
+
+// RouterDeps holds optional dependencies for constructing the HTTP router.
+type RouterDeps struct {
+	APIService  *service.APIService
+	PayCycleSvc *service.PayCycleService
+	DBPinger    DBPinger
+	AuthConfig  *AuthConfig
+}
+
 func NewRouter(cfg config.Config, logger *slog.Logger, payCycleSvc *service.PayCycleService) http.Handler {
-	_ = payCycleSvc // Wired for Phase 4B REST handlers
+	return NewRouterWithDeps(cfg, logger, RouterDeps{
+		PayCycleSvc: payCycleSvc,
+	})
+}
+
+func NewRouterWithDeps(cfg config.Config, logger *slog.Logger, deps RouterDeps) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -22,6 +41,18 @@ func NewRouter(cfg config.Config, logger *slog.Logger, payCycleSvc *service.PayC
 		})
 	})
 
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if deps.DBPinger != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			defer cancel()
+			if err := deps.DBPinger.Ping(ctx); err != nil {
+				WriteError(w, http.StatusServiceUnavailable, "NOT_READY", "Database readiness check failed")
+				return
+			}
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"status": "ready"})
+	})
+
 	mux.HandleFunc("GET /api/v1/status", func(w http.ResponseWriter, r *http.Request) {
 		WriteJSON(w, http.StatusOK, map[string]any{
 			"api_version": "v1",
@@ -30,9 +61,103 @@ func NewRouter(cfg config.Config, logger *slog.Logger, payCycleSvc *service.PayC
 		})
 	})
 
-	var handler http.Handler = mux
+	authCfg := AuthConfig{
+		JWTSecret:   cfg.SupabaseJWTSecret,
+		SupabaseURL: cfg.SupabaseURL,
+	}
+	if deps.AuthConfig != nil {
+		authCfg = *deps.AuthConfig
+	}
+	authMW := RequireAuth(authCfg, logger)
+	ipLimiter := NewRateLimiter(cfg.RateLimitPerIPPerMin, time.Minute)
+	userLimiter := NewRateLimiter(cfg.RateLimitPerUserPerMin, time.Minute)
+
+	if deps.APIService != nil {
+		h := &apiHandlers{svc: deps.APIService, logger: logger}
+		protect := func(handler http.HandlerFunc) http.Handler {
+			return authMW(h.ensureProfile(handler))
+		}
+		protectSensitive := func(handler http.HandlerFunc) http.Handler {
+			return authMW(userLimiter.MiddlewareByUser()(h.ensureProfile(handler)))
+		}
+		protectAdmin := func(handler http.HandlerFunc) http.Handler {
+			return authMW(RequireAdmin(deps.APIService.GetUserRole, logger)(handler))
+		}
+
+		// Customer routes
+		mux.Handle("GET /api/v1/me", protect(h.getMe))
+		mux.Handle("PATCH /api/v1/me/profile", protect(h.patchMyProfile))
+		mux.Handle("GET /api/v1/dashboard", protect(h.getDashboard))
+
+		mux.Handle("POST /api/v1/wallets", protect(h.createWallet))
+		mux.Handle("GET /api/v1/wallets", protect(h.listWallets))
+		mux.Handle("GET /api/v1/wallets/{id}", protect(h.getWallet))
+		mux.Handle("PATCH /api/v1/wallets/{id}", protect(h.updateWallet))
+		mux.Handle("DELETE /api/v1/wallets/{id}", protect(h.deleteWallet))
+		mux.Handle("POST /api/v1/wallets/{id}/move-to-main", protectSensitive(h.moveWalletToMain))
+
+		mux.Handle("POST /api/v1/beneficiaries/lookup", protectSensitive(h.lookupBeneficiary))
+		mux.Handle("POST /api/v1/beneficiaries", protect(h.createBeneficiary))
+		mux.Handle("GET /api/v1/beneficiaries", protect(h.listBeneficiaries))
+		mux.Handle("GET /api/v1/beneficiaries/{id}", protect(h.getBeneficiary))
+		mux.Handle("PATCH /api/v1/beneficiaries/{id}", protect(h.updateBeneficiary))
+		mux.Handle("DELETE /api/v1/beneficiaries/{id}", protect(h.deleteBeneficiary))
+
+		mux.Handle("POST /api/v1/split-rules", protect(h.createSplitRule))
+		mux.Handle("GET /api/v1/split-rules", protect(h.listSplitRules))
+		mux.Handle("GET /api/v1/split-rules/{id}", protect(h.getSplitRule))
+		mux.Handle("PATCH /api/v1/split-rules/{id}", protect(h.updateSplitRule))
+		mux.Handle("POST /api/v1/split-rules/{id}/activate", protectSensitive(h.activateSplitRule))
+		mux.Handle("POST /api/v1/split-rules/{id}/pause", protect(h.pauseSplitRule))
+		mux.Handle("POST /api/v1/split-rules/{id}/resume", protectSensitive(h.activateSplitRule))
+		mux.Handle("DELETE /api/v1/split-rules/{id}", protect(h.deleteSplitRule))
+
+		mux.Handle("GET /api/v1/splits/executions", protect(h.listExecutions))
+		mux.Handle("GET /api/v1/splits/executions/{id}", protect(h.getExecutionDetail))
+		mux.Handle("POST /api/v1/splits/run-now/preview", protect(h.previewRunNow))
+		mux.Handle("POST /api/v1/splits/run-now", protectSensitive(h.executeRunNow))
+
+		mux.Handle("GET /api/v1/transactions", protect(h.listTransactions))
+		mux.Handle("GET /api/v1/transactions/{id}", protect(h.getTransactionDetail))
+
+		mux.Handle("GET /api/v1/notifications", protect(h.listNotifications))
+		mux.Handle("POST /api/v1/notifications/{id}/read", protect(h.markNotificationRead))
+		mux.Handle("GET /api/v1/notifications/preferences", protect(h.getNotificationPreferences))
+		mux.Handle("PUT /api/v1/notifications/preferences", protect(h.updateNotificationPreferences))
+
+		mux.Handle("POST /api/v1/kyc/start", protectSensitive(h.startKYCStub))
+
+		// Admin routes (role verified from DB profiles table, never JWT claims)
+		mux.Handle("GET /api/v1/admin/users", protectAdmin(h.adminListUsers))
+		mux.Handle("GET /api/v1/admin/users/{id}", protectAdmin(h.adminGetUserDetail))
+		mux.Handle("GET /api/v1/admin/salary-transactions", protectAdmin(h.adminListSalaryTransactions))
+
+		// Development-only pay-in stub (returns 404 in any non-development environment)
+		if cfg.AppEnv == "development" {
+			mux.Handle("POST /dev/simulate-payin", protectSensitive(h.devSimulatePayIn))
+		}
+	}
+
+	// Wrap mux so unknown routes return clean JSON 404 instead of Go's default plain-text response.
+	root := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, pattern := mux.Handler(r)
+		if pattern == "" {
+			WriteError(w, http.StatusNotFound, "NOT_FOUND", "Endpoint not found")
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+
+	origins := cfg.AllowedOrigins
+	if len(origins) == 0 && cfg.FrontendOrigin != "" {
+		origins = []string{cfg.FrontendOrigin}
+	}
+
+	var handler http.Handler = root
+	handler = ipLimiter.MiddlewareByIP(cfg.TrustedProxy)(handler)
 	handler = RequestLogger(logger)(handler)
-	handler = CORS(cfg.FrontendOrigin)(handler)
+	handler = CORS(origins)(handler)
+	handler = SecurityHeaders(cfg)(handler)
 	handler = Recoverer(logger)(handler)
 	return handler
 }
