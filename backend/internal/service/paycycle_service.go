@@ -14,6 +14,7 @@ type ProcessSalaryInput struct {
 	UserID            string
 	IncomingPaymentID string
 	IdempotencyKey    string
+	TriggerType       domain.TriggerType
 }
 
 type ProcessSalaryResult struct {
@@ -40,14 +41,31 @@ func (s *PayCycleService) ProcessIncomingSalary(ctx context.Context, in ProcessS
 		return ProcessSalaryResult{}, fmt.Errorf("%w: user_id, incoming_payment_id, and idempotency_key are required", domain.ErrInvalidRule)
 	}
 
+	triggerType := in.TriggerType
+	if triggerType == "" {
+		triggerType = domain.TriggerAutomatic
+	}
+
 	var result ProcessSalaryResult
 	err := s.store.WithTx(ctx, func(tx repository.TxStore) error {
-		if existing, err := tx.GetPayCycleByIncomingPayment(ctx, in.IncomingPaymentID); err == nil {
-			result.PayCycle = existing
-			result.AlreadyProcessed = true
-			return nil
-		} else if !errors.Is(err, domain.ErrNotFound) {
+		// Acquire row lock on incoming_payments BEFORE checking for an existing pay cycle
+		// so concurrent workers for the same payment serialize on the row lock.
+		payment, err := tx.GetIncomingPayment(ctx, in.UserID, in.IncomingPaymentID)
+		if err != nil {
 			return err
+		}
+		if payment.AmountKobo <= 0 {
+			return fmt.Errorf("%w: incoming payment amount must be positive", domain.ErrInvalidAmount)
+		}
+
+		if triggerType == domain.TriggerAutomatic {
+			if existing, err := tx.GetPayCycleByIncomingPayment(ctx, in.IncomingPaymentID); err == nil {
+				result.PayCycle = existing
+				result.AlreadyProcessed = true
+				return nil
+			} else if !errors.Is(err, domain.ErrNotFound) {
+				return err
+			}
 		}
 
 		if existing, err := tx.GetPayCycleByIdempotencyKey(ctx, in.IdempotencyKey); err == nil {
@@ -63,19 +81,7 @@ func (s *PayCycleService) ProcessIncomingSalary(ctx context.Context, in ProcessS
 			return err
 		}
 
-		payment, err := tx.GetIncomingPayment(ctx, in.UserID, in.IncomingPaymentID)
-		if err != nil {
-			return err
-		}
-		if payment.AmountKobo <= 0 {
-			return fmt.Errorf("%w: incoming payment amount must be positive", domain.ErrInvalidAmount)
-		}
-
-		mainWallet, err := tx.GetOrCreateWallet(ctx, in.UserID, domain.WalletMain)
-		if err != nil {
-			return err
-		}
-		savingsWallet, err := tx.GetOrCreateWallet(ctx, in.UserID, domain.WalletSavings)
+		mainWallet, err := tx.GetOrCreateMainWallet(ctx, in.UserID)
 		if err != nil {
 			return err
 		}
@@ -113,6 +119,7 @@ func (s *PayCycleService) ProcessIncomingSalary(ctx context.Context, in ProcessS
 			UserID:            in.UserID,
 			IncomingPaymentID: payment.ID,
 			IdempotencyKey:    in.IdempotencyKey,
+			TriggerType:       triggerType,
 			Status:            domain.PayCycleProcessing,
 			TotalAmountKobo:   payment.AmountKobo,
 			CreatedAt:         now,
@@ -140,17 +147,31 @@ func (s *PayCycleService) ProcessIncomingSalary(ctx context.Context, in ProcessS
 
 		// 2. Apply planned allocations in priority order.
 		var allocatedKobo domain.Kobo
-		kycVerified := profile.KYCStatus == domain.KYCVerified
+		kycVerified := profile.KYCStatus.IsApproved()
 
 		for _, alloc := range plan.Allocations {
 			switch alloc.TargetType {
 			case domain.TargetSavings:
+				if alloc.WalletID == "" {
+					return fmt.Errorf("%w: savings split rule %s has no destination wallet_id", domain.ErrInvalidRule, alloc.RuleID)
+				}
+				destWallet, err := tx.GetWalletByID(ctx, in.UserID, alloc.WalletID)
+				if err != nil {
+					return err
+				}
+				if destWallet.WalletType == domain.WalletMain {
+					return fmt.Errorf("%w: savings split rule %s cannot target main wallet", domain.ErrInvalidRule, alloc.RuleID)
+				}
 				if mainWallet.AvailableKobo < alloc.AmountKobo {
 					return domain.ErrInsufficientFunds
 				}
 				mainWallet.AvailableKobo -= alloc.AmountKobo
-				savingsWallet.AvailableKobo += alloc.AmountKobo
+				destWallet.AvailableKobo += alloc.AmountKobo
 				allocatedKobo += alloc.AmountKobo
+
+				if err := tx.UpdateWalletBalances(ctx, destWallet); err != nil {
+					return err
+				}
 
 				if err := tx.PostLedgerTransaction(ctx, domain.LedgerTransaction{
 					UserID:         in.UserID,
@@ -217,14 +238,20 @@ func (s *PayCycleService) ProcessIncomingSalary(ctx context.Context, in ProcessS
 		if err := tx.UpdateWalletBalances(ctx, mainWallet); err != nil {
 			return err
 		}
-		if err := tx.UpdateWalletBalances(ctx, savingsWallet); err != nil {
-			return err
-		}
 
 		completedAt := time.Now().UTC()
 		cycle.AllocatedKobo = allocatedKobo
 		cycle.UnallocatedKobo = payment.AmountKobo - allocatedKobo
-		cycle.Status = domain.PayCycleCompleted
+		switch {
+		case len(result.Transfers) > 0:
+			cycle.Status = domain.PayCyclePending
+		case result.KYCBlockedCount > 0 && allocatedKobo > 0:
+			cycle.Status = domain.PayCyclePartiallyCompleted
+		case result.KYCBlockedCount > 0 && allocatedKobo == 0:
+			cycle.Status = domain.PayCycleFailed
+		default:
+			cycle.Status = plan.Status
+		}
 		cycle.CompletedAt = &completedAt
 		if err := tx.UpdatePayCycle(ctx, cycle); err != nil {
 			return err
@@ -266,6 +293,27 @@ func (s *PayCycleService) ProcessIncomingSalary(ctx context.Context, in ProcessS
 		result.Plan = plan
 		return nil
 	})
+	if errors.Is(err, domain.ErrDuplicatePayCycle) {
+		// Defense in depth: the previous transaction was rolled back on unique violation;
+		// open a fresh transaction to load and return the committed pay cycle.
+		var reloadErr error
+		reloadErr = s.store.WithTx(ctx, func(tx repository.TxStore) error {
+			existing, lookupErr := tx.GetPayCycleByIdempotencyKey(ctx, in.IdempotencyKey)
+			if errors.Is(lookupErr, domain.ErrNotFound) && triggerType == domain.TriggerAutomatic {
+				existing, lookupErr = tx.GetPayCycleByIncomingPayment(ctx, in.IncomingPaymentID)
+			}
+			if lookupErr != nil {
+				return lookupErr
+			}
+			result.PayCycle = existing
+			result.AlreadyProcessed = true
+			return nil
+		})
+		if reloadErr == nil {
+			return result, nil
+		}
+		return ProcessSalaryResult{}, fmt.Errorf("%w (reload failed: %v)", err, reloadErr)
+	}
 	return result, err
 }
 
@@ -279,11 +327,11 @@ func (s *PayCycleService) CompleteTransfer(ctx context.Context, transferID, prov
 		if tr.Status == domain.TransferSuccess {
 			return nil
 		}
-		if tr.Status != domain.TransferPending && tr.Status != domain.TransferProcessing {
+		if tr.Status != domain.TransferPending && tr.Status != domain.TransferProcessing && tr.Status != domain.TransferRetrying {
 			return fmt.Errorf("%w: cannot complete transfer in status %s", domain.ErrConflict, tr.Status)
 		}
 
-		mainWallet, err := tx.GetOrCreateWallet(ctx, tr.UserID, domain.WalletMain)
+		mainWallet, err := tx.GetOrCreateMainWallet(ctx, tr.UserID)
 		if err != nil {
 			return err
 		}
@@ -355,11 +403,11 @@ func (s *PayCycleService) FailTransfer(ctx context.Context, transferID, reason s
 		if tr.Status == domain.TransferFailed {
 			return nil
 		}
-		if tr.Status != domain.TransferPending && tr.Status != domain.TransferProcessing {
+		if tr.Status != domain.TransferPending && tr.Status != domain.TransferProcessing && tr.Status != domain.TransferRetrying {
 			return fmt.Errorf("%w: cannot fail transfer in status %s", domain.ErrConflict, tr.Status)
 		}
 
-		mainWallet, err := tx.GetOrCreateWallet(ctx, tr.UserID, domain.WalletMain)
+		mainWallet, err := tx.GetOrCreateMainWallet(ctx, tr.UserID)
 		if err != nil {
 			return err
 		}
@@ -436,7 +484,7 @@ func (s *PayCycleService) ReverseTransfer(ctx context.Context, transferID, reaso
 			return fmt.Errorf("%w: only successful transfers can be reversed (status=%s)", domain.ErrConflict, tr.Status)
 		}
 
-		mainWallet, err := tx.GetOrCreateWallet(ctx, tr.UserID, domain.WalletMain)
+		mainWallet, err := tx.GetOrCreateMainWallet(ctx, tr.UserID)
 		if err != nil {
 			return err
 		}

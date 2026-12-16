@@ -9,7 +9,8 @@ import (
 // TxStore defines atomic operations executed within a single database transaction.
 type TxStore interface {
 	GetProfile(ctx context.Context, userID string) (domain.Profile, error)
-	GetOrCreateWallet(ctx context.Context, userID string, walletType domain.WalletType) (domain.Wallet, error)
+	GetOrCreateMainWallet(ctx context.Context, userID string) (domain.Wallet, error)
+	GetWalletByID(ctx context.Context, userID, walletID string) (domain.Wallet, error)
 	UpdateWalletBalances(ctx context.Context, wallet domain.Wallet) error
 
 	ListActiveSplitRules(ctx context.Context, userID string) ([]domain.SplitRule, error)

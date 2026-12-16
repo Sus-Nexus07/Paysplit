@@ -57,7 +57,12 @@ func mapPGError(err error) error {
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {
 		case "23505": // unique_violation
-			return domain.ErrDuplicateEvent
+			switch pgErr.ConstraintName {
+			case "pay_cycles_idempotency_key_key", "idx_pay_cycles_one_auto_per_payment":
+				return fmt.Errorf("%w: %w", domain.ErrDuplicatePayCycle, err)
+			default:
+				return fmt.Errorf("%w: %w", domain.ErrDuplicateEvent, err)
+			}
 		case "23503": // foreign_key_violation
 			return domain.ErrNotFound
 		case "23514": // check_violation
@@ -69,7 +74,7 @@ func mapPGError(err error) error {
 			return domain.ErrInvalidRule
 		}
 	}
-	return fmt.Errorf("database operation failed")
+	return fmt.Errorf("database operation failed: %w", err)
 }
 
 // NewUUID generates a random RFC 4122 version 4 UUID string.

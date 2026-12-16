@@ -55,40 +55,58 @@ type postgresTx struct {
 
 func (t *postgresTx) GetProfile(ctx context.Context, userID string) (domain.Profile, error) {
 	var p domain.Profile
-	var kycStatus string
+	var role, kycStatus string
+	var salaryDay sql.NullInt32
 	err := t.tx.QueryRow(ctx, `
-		SELECT id, email, full_name, phone, kyc_status, created_at, updated_at
+		SELECT id, email, full_name, phone, role, country, expected_salary_day, kyc_status, created_at, updated_at
 		FROM profiles
 		WHERE id = $1
 		FOR UPDATE
-	`, userID).Scan(&p.ID, &p.Email, &p.FullName, &p.Phone, &kycStatus, &p.CreatedAt, &p.UpdatedAt)
+	`, userID).Scan(&p.ID, &p.Email, &p.FullName, &p.Phone, &role, &p.Country, &salaryDay, &kycStatus, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
 		return domain.Profile{}, mapPGError(err)
+	}
+	p.Role = domain.UserRole(role)
+	if salaryDay.Valid {
+		v := int(salaryDay.Int32)
+		p.ExpectedSalaryDay = &v
 	}
 	p.KYCStatus = domain.KYCStatus(kycStatus)
 	return p, nil
 }
 
-func (t *postgresTx) GetOrCreateWallet(ctx context.Context, userID string, walletType domain.WalletType) (domain.Wallet, error) {
+func (t *postgresTx) GetOrCreateMainWallet(ctx context.Context, userID string) (domain.Wallet, error) {
 	_, err := t.tx.Exec(ctx, `
 		INSERT INTO wallets (id, user_id, wallet_type, currency, available_kobo, reserved_kobo)
-		VALUES ($1, $2, $3, 'NGN', 0, 0)
-		ON CONFLICT (user_id, wallet_type) DO NOTHING
-	`, NewUUID(), userID, string(walletType))
+		VALUES ($1, $2, 'main', 'NGN', 0, 0)
+		ON CONFLICT (user_id) WHERE wallet_type = 'main' DO NOTHING
+	`, NewUUID(), userID)
 	if err != nil {
 		return domain.Wallet{}, mapPGError(err)
 	}
 
+	return t.scanWalletRow(t.tx.QueryRow(ctx, `
+		SELECT id, user_id, wallet_type, currency, available_kobo, reserved_kobo, created_at, updated_at
+		FROM wallets
+		WHERE user_id = $1 AND wallet_type = 'main'
+		FOR UPDATE
+	`, userID))
+}
+
+func (t *postgresTx) GetWalletByID(ctx context.Context, userID, walletID string) (domain.Wallet, error) {
+	return t.scanWalletRow(t.tx.QueryRow(ctx, `
+		SELECT id, user_id, wallet_type, currency, available_kobo, reserved_kobo, created_at, updated_at
+		FROM wallets
+		WHERE id = $1 AND user_id = $2
+		FOR UPDATE
+	`, walletID, userID))
+}
+
+func (t *postgresTx) scanWalletRow(row pgx.Row) (domain.Wallet, error) {
 	var w domain.Wallet
 	var wt string
 	var avail, res int64
-	err = t.tx.QueryRow(ctx, `
-		SELECT id, user_id, wallet_type, currency, available_kobo, reserved_kobo, created_at, updated_at
-		FROM wallets
-		WHERE user_id = $1 AND wallet_type = $2
-		FOR UPDATE
-	`, userID, string(walletType)).Scan(&w.ID, &w.UserID, &wt, &w.Currency, &avail, &res, &w.CreatedAt, &w.UpdatedAt)
-	if err != nil {
+	if err := row.Scan(&w.ID, &w.UserID, &wt, &w.Currency, &avail, &res, &w.CreatedAt, &w.UpdatedAt); err != nil {
 		return domain.Wallet{}, mapPGError(err)
 	}
 	w.WalletType = domain.WalletType(wt)
@@ -117,10 +135,10 @@ func (t *postgresTx) UpdateWalletBalances(ctx context.Context, wallet domain.Wal
 
 func (t *postgresTx) ListActiveSplitRules(ctx context.Context, userID string) ([]domain.SplitRule, error) {
 	rows, err := t.tx.Query(ctx, `
-		SELECT id, user_id, name, target_type, beneficiary_id, allocation_type,
-		       fixed_amount_kobo, percentage_bps, priority, is_active, created_at, updated_at
+		SELECT id, user_id, name, target_type, wallet_id, beneficiary_id, allocation_type,
+		       fixed_amount_kobo, percentage_bps, priority, status, is_active, created_at, updated_at
 		FROM split_rules
-		WHERE user_id = $1 AND is_active = TRUE
+		WHERE user_id = $1 AND status = 'active' AND is_active = TRUE
 		ORDER BY priority ASC, created_at ASC, id ASC
 	`, userID)
 	if err != nil {
@@ -131,21 +149,23 @@ func (t *postgresTx) ListActiveSplitRules(ctx context.Context, userID string) ([
 	var rules []domain.SplitRule
 	for rows.Next() {
 		var r domain.SplitRule
-		var targetType, allocType string
-		var benID sql.NullString
+		var targetType, allocType, status string
+		var walletID, benID sql.NullString
 		var fixedKobo int64
 		var pctBps int64
 		if err := rows.Scan(
-			&r.ID, &r.UserID, &r.Name, &targetType, &benID, &allocType,
-			&fixedKobo, &pctBps, &r.Priority, &r.IsActive, &r.CreatedAt, &r.UpdatedAt,
+			&r.ID, &r.UserID, &r.Name, &targetType, &walletID, &benID, &allocType,
+			&fixedKobo, &pctBps, &r.Priority, &status, &r.IsActive, &r.CreatedAt, &r.UpdatedAt,
 		); err != nil {
 			return nil, mapPGError(err)
 		}
 		r.TargetType = domain.TargetType(targetType)
 		r.AllocationType = domain.AllocationType(allocType)
+		r.WalletID = walletID.String
 		r.BeneficiaryID = benID.String
 		r.FixedAmountKobo = domain.Kobo(fixedKobo)
 		r.PercentageBps = domain.BasisPoints(pctBps)
+		r.Status = domain.RuleStatus(status)
 		rules = append(rules, r)
 	}
 	if err := rows.Err(); err != nil {
@@ -192,16 +212,16 @@ func (t *postgresTx) SaveIncomingPayment(ctx context.Context, payment domain.Inc
 
 func (t *postgresTx) GetPayCycleByIncomingPayment(ctx context.Context, incomingPaymentID string) (domain.PayCycle, error) {
 	return t.scanPayCycle(ctx, `
-		SELECT id, user_id, incoming_payment_id, idempotency_key, status,
+		SELECT id, user_id, incoming_payment_id, idempotency_key, trigger_type, status,
 		       total_amount_kobo, allocated_kobo, unallocated_kobo, created_at, completed_at
 		FROM pay_cycles
-		WHERE incoming_payment_id = $1
+		WHERE incoming_payment_id = $1 AND trigger_type = 'automatic'
 	`, incomingPaymentID)
 }
 
 func (t *postgresTx) GetPayCycleByIdempotencyKey(ctx context.Context, idempotencyKey string) (domain.PayCycle, error) {
 	return t.scanPayCycle(ctx, `
-		SELECT id, user_id, incoming_payment_id, idempotency_key, status,
+		SELECT id, user_id, incoming_payment_id, idempotency_key, trigger_type, status,
 		       total_amount_kobo, allocated_kobo, unallocated_kobo, created_at, completed_at
 		FROM pay_cycles
 		WHERE idempotency_key = $1
@@ -210,15 +230,16 @@ func (t *postgresTx) GetPayCycleByIdempotencyKey(ctx context.Context, idempotenc
 
 func (t *postgresTx) scanPayCycle(ctx context.Context, query string, arg any) (domain.PayCycle, error) {
 	var c domain.PayCycle
-	var status string
+	var triggerType, status string
 	var total, alloc, unalloc int64
 	err := t.tx.QueryRow(ctx, query, arg).Scan(
-		&c.ID, &c.UserID, &c.IncomingPaymentID, &c.IdempotencyKey, &status,
+		&c.ID, &c.UserID, &c.IncomingPaymentID, &c.IdempotencyKey, &triggerType, &status,
 		&total, &alloc, &unalloc, &c.CreatedAt, &c.CompletedAt,
 	)
 	if err != nil {
 		return domain.PayCycle{}, mapPGError(err)
 	}
+	c.TriggerType = domain.TriggerType(triggerType)
 	c.Status = domain.PayCycleStatus(status)
 	c.TotalAmountKobo = domain.Kobo(total)
 	c.AllocatedKobo = domain.Kobo(alloc)
@@ -230,12 +251,16 @@ func (t *postgresTx) CreatePayCycle(ctx context.Context, cycle domain.PayCycle) 
 	if cycle.ID == "" {
 		cycle.ID = NewUUID()
 	}
+	triggerType := string(cycle.TriggerType)
+	if triggerType == "" {
+		triggerType = string(domain.TriggerAutomatic)
+	}
 	_, err := t.tx.Exec(ctx, `
 		INSERT INTO pay_cycles (
-			id, user_id, incoming_payment_id, idempotency_key, status,
+			id, user_id, incoming_payment_id, idempotency_key, trigger_type, status,
 			total_amount_kobo, allocated_kobo, unallocated_kobo, created_at, completed_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-	`, cycle.ID, cycle.UserID, cycle.IncomingPaymentID, cycle.IdempotencyKey,
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+	`, cycle.ID, cycle.UserID, cycle.IncomingPaymentID, cycle.IdempotencyKey, triggerType,
 		string(cycle.Status), int64(cycle.TotalAmountKobo), int64(cycle.AllocatedKobo),
 		int64(cycle.UnallocatedKobo), cycle.CreatedAt, cycle.CompletedAt,
 	)

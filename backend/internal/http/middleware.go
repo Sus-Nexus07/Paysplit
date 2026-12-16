@@ -1,12 +1,26 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"log/slog"
 	"net/http"
 	"time"
 )
+
+const requestIDContextKey contextKey = "request_id"
+
+// RequestIDFromContext returns the request ID stored in ctx by RequestLogger, if any.
+func RequestIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	if reqID, ok := ctx.Value(requestIDContextKey).(string); ok {
+		return reqID
+	}
+	return ""
+}
 
 type statusRecorder struct {
 	http.ResponseWriter
@@ -27,9 +41,10 @@ func RequestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 				reqID = generateRequestID()
 			}
 			w.Header().Set("X-Request-ID", reqID)
+			ctx := context.WithValue(r.Context(), requestIDContextKey, reqID)
 
 			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-			next.ServeHTTP(rec, r)
+			next.ServeHTTP(rec, r.WithContext(ctx))
 
 			logger.Info("http_request",
 				"request_id", reqID,

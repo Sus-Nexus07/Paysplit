@@ -5,11 +5,17 @@ import (
 	"sort"
 )
 
+const (
+	MinRulePriority = 1
+	MaxRulePriority = 10
+)
+
 // PlannedAllocation represents a single funded allocation computed by the engine.
 type PlannedAllocation struct {
 	RuleID        string
 	RuleName      string
 	TargetType    TargetType
+	WalletID      string
 	BeneficiaryID string
 	AmountKobo    Kobo
 	Priority      int
@@ -20,6 +26,7 @@ type SkippedAllocation struct {
 	RuleID        string
 	RuleName      string
 	TargetType    TargetType
+	WalletID      string
 	BeneficiaryID string
 	RequestedKobo Kobo
 	AvailableKobo Kobo
@@ -33,27 +40,34 @@ type AllocationPlan struct {
 	GrossAmountKobo    Kobo
 	TotalAllocatedKobo Kobo
 	UnallocatedKobo    Kobo
+	Status             PayCycleStatus
 	Allocations        []PlannedAllocation
 	Skipped            []SkippedAllocation
 }
 
-// ValidateSplitRule checks that a single split rule is structurally and financially valid.
+// ValidateSplitRule checks that a single split rule is structurally and financially valid per FR-14/FR-15.
 func ValidateSplitRule(rule SplitRule) error {
 	if rule.Name == "" {
 		return fmt.Errorf("%w: rule name is required", ErrInvalidRule)
 	}
-	if rule.Priority < 0 {
-		return fmt.Errorf("%w: priority must be non-negative", ErrInvalidRule)
+	if rule.Priority < MinRulePriority || rule.Priority > MaxRulePriority {
+		return fmt.Errorf("%w: priority must be between %d and %d", ErrInvalidRule, MinRulePriority, MaxRulePriority)
+	}
+	if rule.Status != "" && rule.Status != RuleStatusDraft && rule.Status != RuleStatusActive && rule.Status != RuleStatusPaused {
+		return fmt.Errorf("%w: invalid rule status %q", ErrInvalidRule, rule.Status)
 	}
 
 	switch rule.TargetType {
 	case TargetSavings:
 		if rule.BeneficiaryID != "" {
-			return fmt.Errorf("%w: savings rule must not reference a beneficiary", ErrInvalidRule)
+			return fmt.Errorf("%w: savings/wallet rule must not reference a beneficiary", ErrInvalidRule)
 		}
 	case TargetBeneficiary:
 		if rule.BeneficiaryID == "" {
 			return fmt.Errorf("%w: beneficiary rule requires beneficiary_id", ErrInvalidRule)
+		}
+		if rule.WalletID != "" {
+			return fmt.Errorf("%w: beneficiary rule must not reference a wallet", ErrInvalidRule)
 		}
 	default:
 		return fmt.Errorf("%w: unknown target_type %q", ErrInvalidRule, rule.TargetType)
@@ -61,8 +75,8 @@ func ValidateSplitRule(rule SplitRule) error {
 
 	switch rule.AllocationType {
 	case AllocationFixed:
-		if rule.FixedAmountKobo <= 0 {
-			return fmt.Errorf("%w: fixed allocation must be greater than zero kobo", ErrInvalidRule)
+		if rule.FixedAmountKobo <= 0 || rule.FixedAmountKobo > MaxKoboAmount {
+			return fmt.Errorf("%w: fixed allocation must be between 1 and %d kobo", ErrInvalidRule, MaxKoboAmount)
 		}
 		if rule.PercentageBps != 0 {
 			return fmt.Errorf("%w: fixed allocation must have percentage_bps = 0", ErrInvalidRule)
@@ -81,15 +95,30 @@ func ValidateSplitRule(rule SplitRule) error {
 	return nil
 }
 
-// ValidateSplitRules validates a slice of rules and ensures active percentage rules
-// do not exceed 100% (10000 basis points) in total.
+// ValidateSplitRules validates a slice of rules, enforces at most one rule per destination,
+// and ensures active percentage rules do not exceed 100% (10000 basis points) in total.
 func ValidateSplitRules(rules []SplitRule) error {
 	var totalActiveBps BasisPoints
+	seenWallets := make(map[string]struct{})
+	seenBeneficiaries := make(map[string]struct{})
+
 	for _, r := range rules {
 		if err := ValidateSplitRule(r); err != nil {
 			return err
 		}
-		if r.IsActive && r.AllocationType == AllocationPercentage {
+		if r.WalletID != "" {
+			if _, exists := seenWallets[r.WalletID]; exists {
+				return fmt.Errorf("%w: wallet %s already has a split rule", ErrInvalidRule, r.WalletID)
+			}
+			seenWallets[r.WalletID] = struct{}{}
+		}
+		if r.BeneficiaryID != "" {
+			if _, exists := seenBeneficiaries[r.BeneficiaryID]; exists {
+				return fmt.Errorf("%w: beneficiary %s already has a split rule", ErrInvalidRule, r.BeneficiaryID)
+			}
+			seenBeneficiaries[r.BeneficiaryID] = struct{}{}
+		}
+		if r.IsRuleActive() && r.AllocationType == AllocationPercentage {
 			totalActiveBps += r.PercentageBps
 			if totalActiveBps > MaxBasisPoints {
 				return fmt.Errorf("%w: total active percentage (%d bps) exceeds 100%% (%d bps)", ErrInvalidRule, totalActiveBps, MaxBasisPoints)
@@ -99,18 +128,20 @@ func ValidateSplitRules(rules []SplitRule) error {
 	return nil
 }
 
-// CalculateAllocationPlan deterministically computes allocations in integer kobo.
+// CalculateAllocationPlan deterministically computes allocations in integer kobo per FR-15 and FR-19.
 //
 // Priority & Rounding Policy:
-//  1. Active rules are sorted by (Priority ASC, CreatedAt ASC, ID ASC).
-//  2. Percentage rules are calculated against GrossAmountKobo using integer floor division.
+//  1. Active rules are sorted by (Priority ASC, CreatedAt ASC, ID ASC) where 1 is highest.
+//  2. Percentage rules are calculated against the ORIGINAL GrossAmountKobo using overflow-safe
+//     integer floor division (never reduced by earlier rules).
 //  3. Rules are funded strictly in priority order. If remaining funds are less than a rule's
-//     target amount, that rule is skipped with reason "insufficient_funds" (no partial transfers)
-//     and remaining funds stay available for lower-priority rules or remain unallocated.
+//     full requested amount, that rule is skipped with reason "skipped_insufficient_funds"
+//     (never partially fulfilled) and evaluation continues with subsequent rules.
 //  4. TotalAllocatedKobo + UnallocatedKobo always equals GrossAmountKobo.
+//  5. Overall plan status is derived per FR-19: successful, partially_completed, or failed.
 func CalculateAllocationPlan(grossAmount Kobo, rules []SplitRule) (AllocationPlan, error) {
-	if grossAmount <= 0 {
-		return AllocationPlan{}, fmt.Errorf("%w: gross amount must be positive", ErrInvalidAmount)
+	if grossAmount <= 0 || grossAmount > MaxKoboAmount {
+		return AllocationPlan{}, fmt.Errorf("%w: gross amount must be between 1 and %d kobo", ErrInvalidAmount, MaxKoboAmount)
 	}
 	if err := ValidateSplitRules(rules); err != nil {
 		return AllocationPlan{}, err
@@ -118,7 +149,7 @@ func CalculateAllocationPlan(grossAmount Kobo, rules []SplitRule) (AllocationPla
 
 	active := make([]SplitRule, 0, len(rules))
 	for _, r := range rules {
-		if r.IsActive {
+		if r.IsRuleActive() {
 			active = append(active, r)
 		}
 	}
@@ -150,12 +181,12 @@ func CalculateAllocationPlan(grossAmount Kobo, rules []SplitRule) (AllocationPla
 			}
 		}
 
-		// If a tiny gross amount floors a percentage rule to 0 kobo, skip cleanly.
 		if target <= 0 {
 			plan.Skipped = append(plan.Skipped, SkippedAllocation{
 				RuleID:        r.ID,
 				RuleName:      r.Name,
 				TargetType:    r.TargetType,
+				WalletID:      r.WalletID,
 				BeneficiaryID: r.BeneficiaryID,
 				RequestedKobo: target,
 				AvailableKobo: remaining,
@@ -170,10 +201,11 @@ func CalculateAllocationPlan(grossAmount Kobo, rules []SplitRule) (AllocationPla
 				RuleID:        r.ID,
 				RuleName:      r.Name,
 				TargetType:    r.TargetType,
+				WalletID:      r.WalletID,
 				BeneficiaryID: r.BeneficiaryID,
 				RequestedKobo: target,
 				AvailableKobo: remaining,
-				Reason:        "insufficient_funds",
+				Reason:        "skipped_insufficient_funds",
 				Priority:      r.Priority,
 			})
 			continue
@@ -185,6 +217,7 @@ func CalculateAllocationPlan(grossAmount Kobo, rules []SplitRule) (AllocationPla
 			RuleID:        r.ID,
 			RuleName:      r.Name,
 			TargetType:    r.TargetType,
+			WalletID:      r.WalletID,
 			BeneficiaryID: r.BeneficiaryID,
 			AmountKobo:    target,
 			Priority:      r.Priority,
@@ -194,6 +227,17 @@ func CalculateAllocationPlan(grossAmount Kobo, rules []SplitRule) (AllocationPla
 	plan.UnallocatedKobo = remaining
 	if plan.TotalAllocatedKobo+plan.UnallocatedKobo != grossAmount {
 		return AllocationPlan{}, fmt.Errorf("%w: conservation invariant violated", ErrUnbalancedLedger)
+	}
+
+	switch {
+	case len(active) == 0:
+		plan.Status = PayCycleSuccessful
+	case len(plan.Allocations) == 0 && len(plan.Skipped) > 0:
+		plan.Status = PayCycleFailed
+	case len(plan.Allocations) > 0 && len(plan.Skipped) > 0:
+		plan.Status = PayCyclePartiallyCompleted
+	default:
+		plan.Status = PayCycleSuccessful
 	}
 
 	return plan, nil

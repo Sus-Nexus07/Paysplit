@@ -3,6 +3,8 @@ package provider
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/domain"
 )
@@ -12,31 +14,60 @@ var (
 	ErrProviderNotConfigured = errors.New("provider not configured")
 	// ErrUnsupportedFeature indicates the sandbox provider does not support the requested capability.
 	ErrUnsupportedFeature = errors.New("feature unsupported by provider")
+	// ErrUnsupportedRegion indicates no provider adapter is registered for the requested country/region.
+	ErrUnsupportedRegion = errors.New("unsupported region")
 )
 
-type KYCNINRequest struct {
-	UserID string
-	NIN    string
+// VerificationStatus is the normalized Appendix B verification status set.
+type VerificationStatus string
+
+const (
+	VerificationPending  VerificationStatus = "pending"
+	VerificationInReview VerificationStatus = "in_review"
+	VerificationApproved VerificationStatus = "approved"
+	VerificationRejected VerificationStatus = "rejected"
+)
+
+// TransferStatus is the normalized Appendix B transfer status set.
+type TransferStatus string
+
+const (
+	TransferPending  TransferStatus = "pending"
+	TransferSuccess  TransferStatus = "success"
+	TransferFailed   TransferStatus = "failed"
+	TransferRetrying TransferStatus = "retrying"
+)
+
+type StartKYCRequest struct {
+	UserID      string
+	CountryCode string
+	Method      string // e.g., "nin", "bvn", "liveness"
+	IDNumber    string // never logged
+	ImageBase64 string // for liveness check where supported
 }
 
-type KYCBVNRequest struct {
-	UserID string
-	BVN    string
-}
-
-type KYCVerificationResult struct {
+type VerificationResult struct {
 	ProviderReference string
-	Verified          bool
+	Status            VerificationStatus
 	MaskedID          string
 	FailureReason     string
 	RawMetadata       map[string]any
 }
 
-// KYCProvider defines identity verification operations (e.g. Dojah sandbox).
-type KYCProvider interface {
-	VerifyNIN(ctx context.Context, req KYCNINRequest) (KYCVerificationResult, error)
-	VerifyBVN(ctx context.Context, req KYCBVNRequest) (KYCVerificationResult, error)
-	VerifyLiveness(ctx context.Context, userID string, imageBase64 string) (KYCVerificationResult, error)
+type WebhookEvent struct {
+	EventID           string
+	EventType         string
+	ProviderReference string
+	Status            string
+	AmountKobo        domain.Kobo
+	FailureReason     string
+}
+
+// VerificationProvider is the Appendix B verification port.
+type VerificationProvider interface {
+	StartKYC(ctx context.Context, req StartKYCRequest) (VerificationResult, error)
+	GetStatus(ctx context.Context, providerReference string) (VerificationResult, error)
+	HandleWebhook(headers map[string]string, rawBody []byte) (WebhookEvent, error)
 }
 
 type ProvisionAccountRequest struct {
@@ -53,6 +84,20 @@ type ProvisionedAccount struct {
 	AccountName       string
 }
 
+type PayInRequest struct {
+	UserID            string
+	CollectionAccount string
+	AmountKobo        domain.Kobo
+	Currency          string
+	IdempotencyKey    string
+}
+
+type PayInResponse struct {
+	ProviderReference string
+	Status            TransferStatus
+	FailureReason     string
+}
+
 type TransferRequest struct {
 	IdempotencyKey  string
 	AmountKobo      domain.Kobo
@@ -65,16 +110,17 @@ type TransferRequest struct {
 
 type TransferResponse struct {
 	ProviderReference string
-	Status            domain.TransferStatus
+	Status            TransferStatus
 	FailureReason     string
 }
 
-// PaymentProvider defines collection account and disbursement operations (e.g. HePaid sandbox).
+// PaymentProvider is the Appendix B payments port.
 type PaymentProvider interface {
 	ProvisionCollectionAccount(ctx context.Context, req ProvisionAccountRequest) (ProvisionedAccount, error)
-	InitiateTransfer(ctx context.Context, req TransferRequest) (TransferResponse, error)
+	PayIn(ctx context.Context, req PayInRequest) (PayInResponse, error)
+	Transfer(ctx context.Context, req TransferRequest) (TransferResponse, error)
 	GetTransferStatus(ctx context.Context, providerReference string) (TransferResponse, error)
-	VerifyWebhookSignature(headers map[string]string, rawBody []byte) bool
+	HandleWebhook(headers map[string]string, rawBody []byte) (WebhookEvent, error)
 }
 
 type EmailMessage struct {
@@ -88,4 +134,57 @@ type EmailMessage struct {
 // EmailNotifier defines transactional email delivery (e.g. ZeptoMail SMTP).
 type EmailNotifier interface {
 	SendEmail(ctx context.Context, msg EmailMessage) error
+}
+
+// RegionRouter selects the regional VerificationProvider and PaymentProvider by country code.
+type RegionRouter interface {
+	SelectVerificationProvider(countryCode string) (VerificationProvider, error)
+	SelectPaymentProvider(countryCode string) (PaymentProvider, error)
+}
+
+// CountryRegionRouter maps ISO 3166-1 alpha-2 country codes (e.g. "NG") to provider adapters.
+type CountryRegionRouter struct {
+	verification map[string]VerificationProvider
+	payments     map[string]PaymentProvider
+}
+
+func NewCountryRegionRouter(
+	verification map[string]VerificationProvider,
+	payments map[string]PaymentProvider,
+) *CountryRegionRouter {
+	v := make(map[string]VerificationProvider)
+	for k, adapter := range verification {
+		if adapter != nil {
+			v[strings.ToUpper(strings.TrimSpace(k))] = adapter
+		}
+	}
+	p := make(map[string]PaymentProvider)
+	for k, adapter := range payments {
+		if adapter != nil {
+			p[strings.ToUpper(strings.TrimSpace(k))] = adapter
+		}
+	}
+	// Ensure Nigeria ("NG") is explicitly registered when adapters are provided.
+	return &CountryRegionRouter{
+		verification: v,
+		payments:     p,
+	}
+}
+
+func (r *CountryRegionRouter) SelectVerificationProvider(countryCode string) (VerificationProvider, error) {
+	code := strings.ToUpper(strings.TrimSpace(countryCode))
+	adapter, ok := r.verification[code]
+	if !ok {
+		return nil, fmt.Errorf("%w: no verification provider registered for %q", ErrUnsupportedRegion, code)
+	}
+	return adapter, nil
+}
+
+func (r *CountryRegionRouter) SelectPaymentProvider(countryCode string) (PaymentProvider, error) {
+	code := strings.ToUpper(strings.TrimSpace(countryCode))
+	adapter, ok := r.payments[code]
+	if !ok {
+		return nil, fmt.Errorf("%w: no payment provider registered for %q", ErrUnsupportedRegion, code)
+	}
+	return adapter, nil
 }

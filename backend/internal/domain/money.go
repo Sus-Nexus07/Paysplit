@@ -1,6 +1,9 @@
 package domain
 
-import "fmt"
+import (
+	"fmt"
+	"math/bits"
+)
 
 // Kobo represents a monetary amount in integer kobo (1 NGN = 100 kobo).
 // All financial calculations MUST use integer arithmetic to avoid floating-point drift.
@@ -13,6 +16,8 @@ type BasisPoints int64
 const (
 	KoboPerNaira   Kobo        = 100
 	MaxBasisPoints BasisPoints = 10000
+	// MaxKoboAmount caps single monetary values at ₦10 trillion (10^15 kobo) for safe accounting bounds.
+	MaxKoboAmount Kobo = 1_000_000_000_000_000
 )
 
 // NairaToKobo converts whole naira to integer kobo.
@@ -20,7 +25,7 @@ func NairaToKobo(naira int64) Kobo {
 	return Kobo(naira) * KoboPerNaira
 }
 
-// FormatNaira returns a human-readable naira string (e.g. "₦1,250.00" without commas: "₦1250.00").
+// FormatNaira returns a human-readable naira string (e.g. "₦1250.00").
 func (k Kobo) FormatNaira() string {
 	sign := ""
 	val := int64(k)
@@ -33,15 +38,16 @@ func (k Kobo) FormatNaira() string {
 	return fmt.Sprintf("%s₦%d.%02d", sign, naira, rem)
 }
 
-// PercentageOf computes (amount * bps) / 10000 using deterministic integer floor division.
-// It returns an error if bps is negative or exceeds 10000 (100%).
+// PercentageOf computes (amount * bps) / 10000 using overflow-safe 128-bit integer floor division.
+// It returns an error if amount is negative, exceeds MaxKoboAmount, or bps is outside [0, 10000].
 func (k Kobo) PercentageOf(bps BasisPoints) (Kobo, error) {
-	if k < 0 {
-		return 0, fmt.Errorf("%w: negative amount %d", ErrInvalidAmount, k)
+	if k < 0 || k > MaxKoboAmount {
+		return 0, fmt.Errorf("%w: amount %d out of bounds [0, %d]", ErrInvalidAmount, k, MaxKoboAmount)
 	}
 	if bps < 0 || bps > MaxBasisPoints {
 		return 0, fmt.Errorf("%w: basis points %d out of range [0, %d]", ErrInvalidRule, bps, MaxBasisPoints)
 	}
-	// Perform multiplication in int64; for realistic salary amounts (< ₦90 trillion), this will not overflow.
-	return Kobo((int64(k) * int64(bps)) / int64(MaxBasisPoints)), nil
+	hi, lo := bits.Mul64(uint64(k), uint64(bps))
+	q, _ := bits.Div64(hi, lo, uint64(MaxBasisPoints))
+	return Kobo(q), nil
 }

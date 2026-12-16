@@ -105,6 +105,18 @@ func (m *MemoryStore) SeedSplitRule(r domain.SplitRule) {
 	m.state.splitRules[r.ID] = r
 }
 
+func (m *MemoryStore) SeedWallet(w domain.Wallet) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if w.ID == "" {
+		w.ID = newID("wal")
+	}
+	if w.Currency == "" {
+		w.Currency = "NGN"
+	}
+	m.state.wallets[w.ID] = w
+}
+
 func (m *MemoryStore) SeedIncomingPayment(p domain.IncomingPayment) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -141,6 +153,13 @@ func (m *MemoryStore) SnapshotWallets(userID string) map[domain.WalletType]domai
 		}
 	}
 	return out
+}
+
+func (m *MemoryStore) SnapshotWalletByID(walletID string) (domain.Wallet, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w, ok := m.state.wallets[walletID]
+	return w, ok
 }
 
 func (m *MemoryStore) SnapshotNotifications(userID string) []domain.Notification {
@@ -180,21 +199,30 @@ func (t *memoryTx) GetProfile(_ context.Context, userID string) (domain.Profile,
 	return p, nil
 }
 
-func (t *memoryTx) GetOrCreateWallet(_ context.Context, userID string, walletType domain.WalletType) (domain.Wallet, error) {
-	key := userID + ":" + string(walletType)
-	if w, ok := t.state.wallets[key]; ok {
-		return w, nil
+func (t *memoryTx) GetOrCreateMainWallet(_ context.Context, userID string) (domain.Wallet, error) {
+	for _, w := range t.state.wallets {
+		if w.UserID == userID && w.WalletType == domain.WalletMain {
+			return w, nil
+		}
 	}
 	now := time.Now().UTC()
 	w := domain.Wallet{
 		ID:         newID("wal"),
 		UserID:     userID,
-		WalletType: walletType,
+		WalletType: domain.WalletMain,
 		Currency:   "NGN",
 		CreatedAt:  now,
 		UpdatedAt:  now,
 	}
-	t.state.wallets[key] = w
+	t.state.wallets[w.ID] = w
+	return w, nil
+}
+
+func (t *memoryTx) GetWalletByID(_ context.Context, userID, walletID string) (domain.Wallet, error) {
+	w, ok := t.state.wallets[walletID]
+	if !ok || w.UserID != userID {
+		return domain.Wallet{}, domain.ErrNotFound
+	}
 	return w, nil
 }
 
@@ -202,16 +230,19 @@ func (t *memoryTx) UpdateWalletBalances(_ context.Context, wallet domain.Wallet)
 	if wallet.AvailableKobo < 0 || wallet.ReservedKobo < 0 {
 		return fmt.Errorf("%w: wallet balance cannot be negative", domain.ErrInsufficientFunds)
 	}
-	key := wallet.UserID + ":" + string(wallet.WalletType)
+	existing, ok := t.state.wallets[wallet.ID]
+	if !ok || existing.UserID != wallet.UserID {
+		return domain.ErrNotFound
+	}
 	wallet.UpdatedAt = time.Now().UTC()
-	t.state.wallets[key] = wallet
+	t.state.wallets[wallet.ID] = wallet
 	return nil
 }
 
 func (t *memoryTx) ListActiveSplitRules(_ context.Context, userID string) ([]domain.SplitRule, error) {
 	var rules []domain.SplitRule
 	for _, r := range t.state.splitRules {
-		if r.UserID == userID && r.IsActive {
+		if r.UserID == userID && r.IsRuleActive() {
 			rules = append(rules, r)
 		}
 	}
@@ -238,7 +269,7 @@ func (t *memoryTx) SaveIncomingPayment(_ context.Context, payment domain.Incomin
 
 func (t *memoryTx) GetPayCycleByIncomingPayment(_ context.Context, incomingPaymentID string) (domain.PayCycle, error) {
 	for _, c := range t.state.payCycles {
-		if c.IncomingPaymentID == incomingPaymentID {
+		if c.IncomingPaymentID == incomingPaymentID && (c.TriggerType == "" || c.TriggerType == domain.TriggerAutomatic) {
 			return c, nil
 		}
 	}
@@ -256,8 +287,13 @@ func (t *memoryTx) GetPayCycleByIdempotencyKey(_ context.Context, idempotencyKey
 
 func (t *memoryTx) CreatePayCycle(_ context.Context, cycle domain.PayCycle) error {
 	for _, existing := range t.state.payCycles {
-		if existing.IncomingPaymentID == cycle.IncomingPaymentID || existing.IdempotencyKey == cycle.IdempotencyKey {
-			return fmt.Errorf("%w: duplicate pay cycle", domain.ErrDuplicateEvent)
+		if existing.IdempotencyKey == cycle.IdempotencyKey {
+			return fmt.Errorf("%w: duplicate pay cycle", domain.ErrDuplicatePayCycle)
+		}
+		if (cycle.TriggerType == "" || cycle.TriggerType == domain.TriggerAutomatic) &&
+			existing.IncomingPaymentID == cycle.IncomingPaymentID &&
+			(existing.TriggerType == "" || existing.TriggerType == domain.TriggerAutomatic) {
+			return fmt.Errorf("%w: duplicate automatic pay cycle", domain.ErrDuplicatePayCycle)
 		}
 	}
 	t.state.payCycles[cycle.ID] = cycle

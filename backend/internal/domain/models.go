@@ -2,15 +2,30 @@ package domain
 
 import "time"
 
+type UserRole string
+
+const (
+	RoleUser  UserRole = "user"
+	RoleAdmin UserRole = "admin"
+)
+
+// KYCStatus follows Appendix B normalized verification statuses plus legacy aliases.
 type KYCStatus string
 
 const (
 	KYCUnverified KYCStatus = "unverified"
 	KYCPending    KYCStatus = "pending"
-	KYCVerified   KYCStatus = "verified"
+	KYCInReview   KYCStatus = "in_review"
+	KYCApproved   KYCStatus = "approved"
+	KYCVerified   KYCStatus = "verified" // legacy alias for approved
 	KYCRejected   KYCStatus = "rejected"
 	KYCFailed     KYCStatus = "failed"
 )
+
+// IsApproved reports whether KYC verification is complete and approved for financial execution.
+func (s KYCStatus) IsApproved() bool {
+	return s == KYCApproved || s == KYCVerified
+}
 
 type WalletType string
 
@@ -41,45 +56,72 @@ const (
 	AllocationPercentage AllocationType = "percentage"
 )
 
+type RuleStatus string
+
+const (
+	RuleStatusDraft  RuleStatus = "draft"
+	RuleStatusActive RuleStatus = "active"
+	RuleStatusPaused RuleStatus = "paused"
+)
+
+type TriggerType string
+
+const (
+	TriggerAutomatic TriggerType = "automatic"
+	TriggerManual    TriggerType = "manual"
+	TriggerAdminTest TriggerType = "admin_test"
+)
+
 type PayCycleStatus string
 
 const (
-	PayCyclePending        PayCycleStatus = "pending"
-	PayCycleProcessing     PayCycleStatus = "processing"
-	PayCycleCompleted      PayCycleStatus = "completed"
-	PayCyclePartialFailure PayCycleStatus = "partial_failure"
-	PayCycleFailed         PayCycleStatus = "failed"
+	PayCyclePending            PayCycleStatus = "pending"
+	PayCycleProcessing         PayCycleStatus = "processing"
+	PayCycleSuccessful         PayCycleStatus = "successful"
+	PayCyclePartiallyCompleted PayCycleStatus = "partially_completed"
+	PayCycleCompleted          PayCycleStatus = "completed"
+	PayCyclePartialFailure     PayCycleStatus = "partial_failure"
+	PayCycleFailed             PayCycleStatus = "failed"
 )
 
+// TransferStatus follows Appendix B normalized transfer statuses.
 type TransferStatus string
 
 const (
 	TransferPending    TransferStatus = "pending"
 	TransferProcessing TransferStatus = "processing"
+	TransferRetrying   TransferStatus = "retrying"
 	TransferSuccess    TransferStatus = "success"
 	TransferFailed     TransferStatus = "failed"
 	TransferReversed   TransferStatus = "reversed"
 )
 
 type Profile struct {
-	ID        string
-	Email     string
-	FullName  string
-	Phone     string
-	KYCStatus KYCStatus
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID                string
+	Email             string
+	FullName          string
+	Phone             string
+	Role              UserRole
+	Country           string
+	ExpectedSalaryDay *int
+	KYCStatus         KYCStatus
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
 type Wallet struct {
-	ID            string
-	UserID        string
-	WalletType    WalletType
-	Currency      string
-	AvailableKobo Kobo
-	ReservedKobo  Kobo
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	ID               string
+	UserID           string
+	WalletType       WalletType
+	Name             string
+	Category         string
+	TargetAmountKobo *Kobo
+	Description      string
+	Currency         string
+	AvailableKobo    Kobo
+	ReservedKobo     Kobo
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 type Beneficiary struct {
@@ -99,14 +141,23 @@ type SplitRule struct {
 	UserID          string
 	Name            string
 	TargetType      TargetType
+	WalletID        string
 	BeneficiaryID   string
 	AllocationType  AllocationType
 	FixedAmountKobo Kobo
 	PercentageBps   BasisPoints
 	Priority        int
+	Status          RuleStatus
 	IsActive        bool
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+}
+
+func (r SplitRule) IsRuleActive() bool {
+	if r.Status != "" {
+		return r.Status == RuleStatusActive
+	}
+	return r.IsActive
 }
 
 type IncomingPayment struct {
@@ -127,6 +178,7 @@ type PayCycle struct {
 	UserID            string
 	IncomingPaymentID string
 	IdempotencyKey    string
+	TriggerType       TriggerType
 	Status            PayCycleStatus
 	TotalAmountKobo   Kobo
 	AllocatedKobo     Kobo
