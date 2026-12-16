@@ -26,11 +26,22 @@ type ProcessSalaryResult struct {
 }
 
 type PayCycleService struct {
-	store repository.PaySplitStore
+	store  repository.PaySplitStore
+	limits TierLimitsConfig
 }
 
 func NewPayCycleService(store repository.PaySplitStore) *PayCycleService {
-	return &PayCycleService{store: store}
+	return &PayCycleService{
+		store:  store,
+		limits: DefaultTierLimits(),
+	}
+}
+
+func NewPayCycleServiceWithLimits(store repository.PaySplitStore, limits TierLimitsConfig) *PayCycleService {
+	return &PayCycleService{
+		store:  store,
+		limits: limits,
+	}
 }
 
 // ProcessIncomingSalary atomically and idempotently credits the user's main wallet,
@@ -147,7 +158,9 @@ func (s *PayCycleService) ProcessIncomingSalary(ctx context.Context, in ProcessS
 
 		// 2. Apply planned allocations in priority order.
 		var allocatedKobo domain.Kobo
-		kycVerified := profile.KYCStatus.IsApproved()
+		var cycleAllocs []domain.PayCycleAllocation
+		kycErr := CheckFinancialEligibility(profile, ActionTransfer, 0, s.limits)
+		kycVerified := kycErr == nil
 
 		for _, alloc := range plan.Allocations {
 			switch alloc.TargetType {
@@ -187,10 +200,41 @@ func (s *PayCycleService) ProcessIncomingSalary(ctx context.Context, in ProcessS
 				}); err != nil {
 					return err
 				}
+				cycleAllocs = append(cycleAllocs, domain.PayCycleAllocation{
+					PayCycleID:     cycle.ID,
+					UserID:         in.UserID,
+					SplitRuleID:    alloc.RuleID,
+					RuleName:       alloc.RuleName,
+					TargetType:     alloc.TargetType,
+					WalletID:       alloc.WalletID,
+					AllocationType: domain.AllocationFixed,
+					RequestedKobo:  alloc.AmountKobo,
+					ActualKobo:     alloc.AmountKobo,
+					Priority:       alloc.Priority,
+					Status:         "successful",
+				})
 
 			case domain.TargetBeneficiary:
-				if !kycVerified {
+				if !kycVerified || CheckFinancialEligibility(profile, ActionTransfer, alloc.AmountKobo, s.limits) != nil {
 					result.KYCBlockedCount++
+					skipReason := "kyc_required"
+					if kycVerified {
+						skipReason = "tier_limit_exceeded"
+					}
+					cycleAllocs = append(cycleAllocs, domain.PayCycleAllocation{
+						PayCycleID:     cycle.ID,
+						UserID:         in.UserID,
+						SplitRuleID:    alloc.RuleID,
+						RuleName:       alloc.RuleName,
+						TargetType:     alloc.TargetType,
+						BeneficiaryID:  alloc.BeneficiaryID,
+						AllocationType: domain.AllocationFixed,
+						RequestedKobo:  alloc.AmountKobo,
+						ActualKobo:     0,
+						Priority:       alloc.Priority,
+						Status:         "skipped",
+						SkipReason:     skipReason,
+					})
 					continue
 				}
 				if mainWallet.AvailableKobo < alloc.AmountKobo {
@@ -232,6 +276,51 @@ func (s *PayCycleService) ProcessIncomingSalary(ctx context.Context, in ProcessS
 					return err
 				}
 				result.Transfers = append(result.Transfers, transfer)
+				cycleAllocs = append(cycleAllocs, domain.PayCycleAllocation{
+					PayCycleID:     cycle.ID,
+					UserID:         in.UserID,
+					SplitRuleID:    alloc.RuleID,
+					RuleName:       alloc.RuleName,
+					TargetType:     alloc.TargetType,
+					BeneficiaryID:  alloc.BeneficiaryID,
+					AllocationType: domain.AllocationFixed,
+					RequestedKobo:  alloc.AmountKobo,
+					ActualKobo:     alloc.AmountKobo,
+					Priority:       alloc.Priority,
+					Status:         "pending",
+					TransferID:     transfer.ID,
+				})
+			}
+		}
+		for _, skipped := range plan.Skipped {
+			cycleAllocs = append(cycleAllocs, domain.PayCycleAllocation{
+				PayCycleID:     cycle.ID,
+				UserID:         in.UserID,
+				SplitRuleID:    skipped.RuleID,
+				RuleName:       skipped.RuleName,
+				TargetType:     skipped.TargetType,
+				WalletID:       skipped.WalletID,
+				BeneficiaryID:  skipped.BeneficiaryID,
+				AllocationType: domain.AllocationFixed,
+				RequestedKobo:  skipped.RequestedKobo,
+				ActualKobo:     0,
+				Priority:       skipped.Priority,
+				Status:         "skipped",
+				SkipReason:     skipped.Reason,
+			})
+		}
+		if len(cycleAllocs) > 0 {
+			if err := tx.CreatePayCycleAllocations(ctx, cycleAllocs); err != nil {
+				return err
+			}
+		}
+		if allocatedKobo > 0 {
+			newAllocated := payment.AllocatedKobo + allocatedKobo
+			if newAllocated > payment.AmountKobo {
+				newAllocated = payment.AmountKobo
+			}
+			if err := tx.UpdateIncomingPaymentAllocated(ctx, in.UserID, payment.ID, newAllocated); err != nil {
+				return err
 			}
 		}
 
