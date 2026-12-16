@@ -21,6 +21,14 @@ func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore {
 	return &PostgresStore{pool: pool}
 }
 
+// Ping verifies database connectivity for readiness checks.
+func (s *PostgresStore) Ping(ctx context.Context) error {
+	if s.pool == nil {
+		return fmt.Errorf("database pool is nil")
+	}
+	return s.pool.Ping(ctx)
+}
+
 // WithTx executes fn inside a PostgreSQL transaction, rolling back on any error or panic.
 func (s *PostgresStore) WithTx(ctx context.Context, fn func(tx TxStore) error) error {
 	pgTx, err := s.pool.BeginTx(ctx, pgx.TxOptions{
@@ -77,8 +85,8 @@ func (t *postgresTx) GetProfile(ctx context.Context, userID string) (domain.Prof
 
 func (t *postgresTx) GetOrCreateMainWallet(ctx context.Context, userID string) (domain.Wallet, error) {
 	_, err := t.tx.Exec(ctx, `
-		INSERT INTO wallets (id, user_id, wallet_type, currency, available_kobo, reserved_kobo)
-		VALUES ($1, $2, 'main', 'NGN', 0, 0)
+		INSERT INTO wallets (id, user_id, wallet_type, name, category, currency, available_kobo, reserved_kobo)
+		VALUES ($1, $2, 'main', 'Main Salary Account', 'Salary', 'NGN', 0, 0)
 		ON CONFLICT (user_id) WHERE wallet_type = 'main' DO NOTHING
 	`, NewUUID(), userID)
 	if err != nil {
@@ -86,7 +94,7 @@ func (t *postgresTx) GetOrCreateMainWallet(ctx context.Context, userID string) (
 	}
 
 	return t.scanWalletRow(t.tx.QueryRow(ctx, `
-		SELECT id, user_id, wallet_type, currency, available_kobo, reserved_kobo, created_at, updated_at
+		SELECT id, user_id, wallet_type, name, category, target_amount_kobo, description, currency, available_kobo, reserved_kobo, created_at, updated_at
 		FROM wallets
 		WHERE user_id = $1 AND wallet_type = 'main'
 		FOR UPDATE
@@ -95,7 +103,7 @@ func (t *postgresTx) GetOrCreateMainWallet(ctx context.Context, userID string) (
 
 func (t *postgresTx) GetWalletByID(ctx context.Context, userID, walletID string) (domain.Wallet, error) {
 	return t.scanWalletRow(t.tx.QueryRow(ctx, `
-		SELECT id, user_id, wallet_type, currency, available_kobo, reserved_kobo, created_at, updated_at
+		SELECT id, user_id, wallet_type, name, category, target_amount_kobo, description, currency, available_kobo, reserved_kobo, created_at, updated_at
 		FROM wallets
 		WHERE id = $1 AND user_id = $2
 		FOR UPDATE
@@ -105,11 +113,16 @@ func (t *postgresTx) GetWalletByID(ctx context.Context, userID, walletID string)
 func (t *postgresTx) scanWalletRow(row pgx.Row) (domain.Wallet, error) {
 	var w domain.Wallet
 	var wt string
+	var targetKobo sql.NullInt64
 	var avail, res int64
-	if err := row.Scan(&w.ID, &w.UserID, &wt, &w.Currency, &avail, &res, &w.CreatedAt, &w.UpdatedAt); err != nil {
+	if err := row.Scan(&w.ID, &w.UserID, &wt, &w.Name, &w.Category, &targetKobo, &w.Description, &w.Currency, &avail, &res, &w.CreatedAt, &w.UpdatedAt); err != nil {
 		return domain.Wallet{}, mapPGError(err)
 	}
 	w.WalletType = domain.WalletType(wt)
+	if targetKobo.Valid {
+		k := domain.Kobo(targetKobo.Int64)
+		w.TargetAmountKobo = &k
+	}
 	w.AvailableKobo = domain.Kobo(avail)
 	w.ReservedKobo = domain.Kobo(res)
 	return w, nil
@@ -176,21 +189,22 @@ func (t *postgresTx) ListActiveSplitRules(ctx context.Context, userID string) ([
 
 func (t *postgresTx) GetIncomingPayment(ctx context.Context, userID, incomingPaymentID string) (domain.IncomingPayment, error) {
 	var p domain.IncomingPayment
-	var amountKobo int64
+	var amountKobo, allocatedKobo int64
 	err := t.tx.QueryRow(ctx, `
 		SELECT id, user_id, collection_account_id, provider, provider_reference,
-		       amount_kobo, currency, status, confirmed_at, created_at
+		       amount_kobo, allocated_kobo, currency, status, confirmed_at, created_at
 		FROM incoming_payments
 		WHERE id = $1 AND user_id = $2
 		FOR UPDATE
 	`, incomingPaymentID, userID).Scan(
 		&p.ID, &p.UserID, &p.CollectionAccountID, &p.Provider, &p.ProviderReference,
-		&amountKobo, &p.Currency, &p.Status, &p.ConfirmedAt, &p.CreatedAt,
+		&amountKobo, &allocatedKobo, &p.Currency, &p.Status, &p.ConfirmedAt, &p.CreatedAt,
 	)
 	if err != nil {
 		return domain.IncomingPayment{}, mapPGError(err)
 	}
 	p.AmountKobo = domain.Kobo(amountKobo)
+	p.AllocatedKobo = domain.Kobo(allocatedKobo)
 	return p, nil
 }
 
@@ -201,10 +215,10 @@ func (t *postgresTx) SaveIncomingPayment(ctx context.Context, payment domain.Inc
 	_, err := t.tx.Exec(ctx, `
 		INSERT INTO incoming_payments (
 			id, user_id, collection_account_id, provider, provider_reference,
-			amount_kobo, currency, status, confirmed_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			amount_kobo, allocated_kobo, currency, status, confirmed_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 	`, payment.ID, payment.UserID, payment.CollectionAccountID, payment.Provider,
-		payment.ProviderReference, int64(payment.AmountKobo), payment.Currency,
+		payment.ProviderReference, int64(payment.AmountKobo), int64(payment.AllocatedKobo), payment.Currency,
 		payment.Status, payment.ConfirmedAt,
 	)
 	return mapPGError(err)
@@ -228,17 +242,19 @@ func (t *postgresTx) GetPayCycleByIdempotencyKey(ctx context.Context, idempotenc
 	`, idempotencyKey)
 }
 
-func (t *postgresTx) scanPayCycle(ctx context.Context, query string, arg any) (domain.PayCycle, error) {
+func (t *postgresTx) scanPayCycle(ctx context.Context, query string, arg ...any) (domain.PayCycle, error) {
 	var c domain.PayCycle
+	var incPaymentID sql.NullString
 	var triggerType, status string
 	var total, alloc, unalloc int64
-	err := t.tx.QueryRow(ctx, query, arg).Scan(
-		&c.ID, &c.UserID, &c.IncomingPaymentID, &c.IdempotencyKey, &triggerType, &status,
+	err := t.tx.QueryRow(ctx, query, arg...).Scan(
+		&c.ID, &c.UserID, &incPaymentID, &c.IdempotencyKey, &triggerType, &status,
 		&total, &alloc, &unalloc, &c.CreatedAt, &c.CompletedAt,
 	)
 	if err != nil {
 		return domain.PayCycle{}, mapPGError(err)
 	}
+	c.IncomingPaymentID = incPaymentID.String
 	c.TriggerType = domain.TriggerType(triggerType)
 	c.Status = domain.PayCycleStatus(status)
 	c.TotalAmountKobo = domain.Kobo(total)
@@ -260,7 +276,7 @@ func (t *postgresTx) CreatePayCycle(ctx context.Context, cycle domain.PayCycle) 
 			id, user_id, incoming_payment_id, idempotency_key, trigger_type, status,
 			total_amount_kobo, allocated_kobo, unallocated_kobo, created_at, completed_at
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-	`, cycle.ID, cycle.UserID, cycle.IncomingPaymentID, cycle.IdempotencyKey, triggerType,
+	`, cycle.ID, cycle.UserID, nullableUUID(cycle.IncomingPaymentID), cycle.IdempotencyKey, triggerType,
 		string(cycle.Status), int64(cycle.TotalAmountKobo), int64(cycle.AllocatedKobo),
 		int64(cycle.UnallocatedKobo), cycle.CreatedAt, cycle.CompletedAt,
 	)

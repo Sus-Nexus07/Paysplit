@@ -60,6 +60,8 @@ func mapPGError(err error) error {
 			switch pgErr.ConstraintName {
 			case "pay_cycles_idempotency_key_key", "idx_pay_cycles_one_auto_per_payment":
 				return fmt.Errorf("%w: %w", domain.ErrDuplicatePayCycle, err)
+			case "idx_split_rules_unique_wallet", "idx_split_rules_unique_beneficiary":
+				return fmt.Errorf("%w: %w", domain.ErrRuleAlreadyExists, err)
 			default:
 				return fmt.Errorf("%w: %w", domain.ErrDuplicateEvent, err)
 			}

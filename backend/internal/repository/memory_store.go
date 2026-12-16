@@ -17,17 +17,20 @@ type MemoryStore struct {
 }
 
 type memoryState struct {
-	profiles         map[string]domain.Profile
-	wallets          map[string]domain.Wallet
-	beneficiaries    map[string]domain.Beneficiary
-	splitRules       map[string]domain.SplitRule
-	incomingPayments map[string]domain.IncomingPayment
-	payCycles        map[string]domain.PayCycle
-	ledgerAccounts   map[string]domain.LedgerAccount
-	ledgerTxs        map[string]domain.LedgerTransaction
-	transfers        map[string]domain.Transfer
-	notifications    []domain.Notification
-	auditLogs        []domain.AuditLog
+	profiles           map[string]domain.Profile
+	collectionAccounts map[string]domain.CollectionAccount
+	wallets            map[string]domain.Wallet
+	beneficiaries      map[string]domain.Beneficiary
+	splitRules         map[string]domain.SplitRule
+	incomingPayments   map[string]domain.IncomingPayment
+	payCycles          map[string]domain.PayCycle
+	cycleAllocations   []domain.PayCycleAllocation
+	ledgerAccounts     map[string]domain.LedgerAccount
+	ledgerTxs          map[string]domain.LedgerTransaction
+	transfers          map[string]domain.Transfer
+	notifications      []domain.Notification
+	notifPrefs         map[string]domain.NotificationPreferences
+	auditLogs          []domain.AuditLog
 }
 
 func NewMemoryStore() *MemoryStore {
@@ -38,15 +41,17 @@ func NewMemoryStore() *MemoryStore {
 
 func newMemoryState() memoryState {
 	return memoryState{
-		profiles:         make(map[string]domain.Profile),
-		wallets:          make(map[string]domain.Wallet),
-		beneficiaries:    make(map[string]domain.Beneficiary),
-		splitRules:       make(map[string]domain.SplitRule),
-		incomingPayments: make(map[string]domain.IncomingPayment),
-		payCycles:        make(map[string]domain.PayCycle),
-		ledgerAccounts:   make(map[string]domain.LedgerAccount),
-		ledgerTxs:        make(map[string]domain.LedgerTransaction),
-		transfers:        make(map[string]domain.Transfer),
+		profiles:           make(map[string]domain.Profile),
+		collectionAccounts: make(map[string]domain.CollectionAccount),
+		wallets:            make(map[string]domain.Wallet),
+		beneficiaries:      make(map[string]domain.Beneficiary),
+		splitRules:         make(map[string]domain.SplitRule),
+		incomingPayments:   make(map[string]domain.IncomingPayment),
+		payCycles:          make(map[string]domain.PayCycle),
+		ledgerAccounts:     make(map[string]domain.LedgerAccount),
+		ledgerTxs:          make(map[string]domain.LedgerTransaction),
+		transfers:          make(map[string]domain.Transfer),
+		notifPrefs:         make(map[string]domain.NotificationPreferences),
 	}
 }
 
@@ -54,6 +59,9 @@ func (s memoryState) clone() memoryState {
 	c := newMemoryState()
 	for k, v := range s.profiles {
 		c.profiles[k] = v
+	}
+	for k, v := range s.collectionAccounts {
+		c.collectionAccounts[k] = v
 	}
 	for k, v := range s.wallets {
 		c.wallets[k] = v
@@ -82,9 +90,25 @@ func (s memoryState) clone() memoryState {
 	for k, v := range s.transfers {
 		c.transfers[k] = v
 	}
+	for k, v := range s.notifPrefs {
+		c.notifPrefs[k] = v
+	}
+	c.cycleAllocations = append([]domain.PayCycleAllocation(nil), s.cycleAllocations...)
 	c.notifications = append([]domain.Notification(nil), s.notifications...)
 	c.auditLogs = append([]domain.AuditLog(nil), s.auditLogs...)
 	return c
+}
+
+func (m *MemoryStore) SeedCollectionAccount(ca domain.CollectionAccount) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.state.collectionAccounts[ca.ID] = ca
+}
+
+func (m *MemoryStore) SnapshotAuditLogs() []domain.AuditLog {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]domain.AuditLog(nil), m.state.auditLogs...)
 }
 
 func (m *MemoryStore) SeedProfile(p domain.Profile) {

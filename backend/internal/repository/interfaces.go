@@ -2,26 +2,83 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/domain"
 )
 
+type TransactionFilter struct {
+	Type          string
+	Status        string
+	WalletID      string
+	BeneficiaryID string
+	From          *time.Time
+	To            *time.Time
+	Search        string
+	Limit         int
+	Offset        int
+}
+
+type AdminUserFilter struct {
+	Search    string
+	KYCStatus string
+	Limit     int
+	Offset    int
+}
+
+type AdminSalaryFilter struct {
+	UserID string
+	Status string
+	From   *time.Time
+	To     *time.Time
+	Limit  int
+	Offset int
+}
+
 // TxStore defines atomic operations executed within a single database transaction.
 type TxStore interface {
 	GetProfile(ctx context.Context, userID string) (domain.Profile, error)
+	GetOrCreateProfile(ctx context.Context, userID, email string) (domain.Profile, error)
+	UpdateProfileSettings(ctx context.Context, userID, country, phone string, expectedSalaryDay *int) (domain.Profile, error)
+	GetUserRole(ctx context.Context, userID string) (domain.UserRole, error)
+	GetCollectionAccount(ctx context.Context, userID string) (domain.CollectionAccount, error)
+
 	GetOrCreateMainWallet(ctx context.Context, userID string) (domain.Wallet, error)
 	GetWalletByID(ctx context.Context, userID, walletID string) (domain.Wallet, error)
+	CreateWallet(ctx context.Context, w domain.Wallet) (domain.Wallet, error)
+	ListWallets(ctx context.Context, userID string) ([]domain.Wallet, error)
+	UpdateWalletDetails(ctx context.Context, w domain.Wallet) (domain.Wallet, error)
 	UpdateWalletBalances(ctx context.Context, wallet domain.Wallet) error
+	DeleteWallet(ctx context.Context, userID, walletID string) error
 
+	CreateBeneficiary(ctx context.Context, b domain.Beneficiary) (domain.Beneficiary, error)
+	ListBeneficiaries(ctx context.Context, userID string) ([]domain.Beneficiary, error)
+	GetBeneficiaryByID(ctx context.Context, userID, beneficiaryID string) (domain.Beneficiary, error)
+	UpdateBeneficiary(ctx context.Context, b domain.Beneficiary) (domain.Beneficiary, error)
+	DeleteBeneficiary(ctx context.Context, userID, beneficiaryID string) error
+
+	CreateSplitRule(ctx context.Context, r domain.SplitRule) (domain.SplitRule, error)
+	ListSplitRules(ctx context.Context, userID string, statusFilter string) ([]domain.SplitRule, error)
 	ListActiveSplitRules(ctx context.Context, userID string) ([]domain.SplitRule, error)
+	GetSplitRuleByID(ctx context.Context, userID, ruleID string) (domain.SplitRule, error)
+	FindSplitRuleByDestination(ctx context.Context, userID string, targetType domain.TargetType, walletID, beneficiaryID string) (domain.SplitRule, error)
+	UpdateSplitRule(ctx context.Context, r domain.SplitRule) (domain.SplitRule, error)
+	DeleteSplitRule(ctx context.Context, userID, ruleID string) error
 
 	GetIncomingPayment(ctx context.Context, userID, incomingPaymentID string) (domain.IncomingPayment, error)
 	SaveIncomingPayment(ctx context.Context, payment domain.IncomingPayment) error
+	ListConfirmedUnallocatedPayments(ctx context.Context, userID string) ([]domain.IncomingPayment, error)
+	UpdateIncomingPaymentAllocated(ctx context.Context, userID, paymentID string, allocatedKobo domain.Kobo) error
+	SumConfirmedSalary(ctx context.Context, userID string, from, to *time.Time) (domain.Kobo, error)
 
 	GetPayCycleByIncomingPayment(ctx context.Context, incomingPaymentID string) (domain.PayCycle, error)
 	GetPayCycleByIdempotencyKey(ctx context.Context, idempotencyKey string) (domain.PayCycle, error)
 	CreatePayCycle(ctx context.Context, cycle domain.PayCycle) error
 	UpdatePayCycle(ctx context.Context, cycle domain.PayCycle) error
+	CreatePayCycleAllocations(ctx context.Context, allocs []domain.PayCycleAllocation) error
+	ListPayCycles(ctx context.Context, userID string, limit, offset int) ([]domain.PayCycle, error)
+	GetPayCycleByID(ctx context.Context, userID, cycleID string) (domain.PayCycle, error)
+	ListPayCycleAllocations(ctx context.Context, userID, cycleID string) ([]domain.PayCycleAllocation, error)
 
 	GetOrCreateLedgerAccount(ctx context.Context, userID string, accountType domain.LedgerAccountType) (domain.LedgerAccount, error)
 	GetLedgerTransactionByIdempotencyKey(ctx context.Context, idempotencyKey string) (domain.LedgerTransaction, error)
@@ -32,8 +89,20 @@ type TxStore interface {
 	CreateTransfer(ctx context.Context, transfer domain.Transfer) error
 	UpdateTransfer(ctx context.Context, transfer domain.Transfer) error
 
+	ListTransactions(ctx context.Context, userID string, filter TransactionFilter) ([]domain.TransactionRecord, int, error)
+	GetTransactionByID(ctx context.Context, userID, txID string) (domain.TransactionRecord, error)
+
 	CreateNotification(ctx context.Context, n domain.Notification) error
+	ListNotifications(ctx context.Context, userID string, limit, offset int) ([]domain.Notification, error)
+	MarkNotificationRead(ctx context.Context, userID, notificationID string) error
+	GetNotificationPreferences(ctx context.Context, userID string) (domain.NotificationPreferences, error)
+	UpsertNotificationPreferences(ctx context.Context, prefs domain.NotificationPreferences) (domain.NotificationPreferences, error)
+
 	CreateAuditLog(ctx context.Context, log domain.AuditLog) error
+
+	AdminGetPlatformStats(ctx context.Context) (domain.AdminPlatformStats, error)
+	AdminListUsers(ctx context.Context, filter AdminUserFilter) ([]domain.AdminUserSummary, int, error)
+	AdminListSalaryTransactions(ctx context.Context, filter AdminSalaryFilter) ([]domain.IncomingPayment, int, error)
 }
 
 // PaySplitStore provides transactional execution boundaries.
