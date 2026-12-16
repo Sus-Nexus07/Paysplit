@@ -314,9 +314,12 @@ func (s *PayCycleService) ProcessIncomingSalary(ctx context.Context, in ProcessS
 				return err
 			}
 		}
-		// Mark the incoming payment as split so manual Run Now cannot re-split it.
-		if err := tx.UpdateIncomingPaymentAllocated(ctx, in.UserID, payment.ID, payment.AmountKobo); err != nil {
-			return err
+		// Mark the incoming payment as split only when active rules were evaluated,
+		// so payments arriving while rules are draft remain eligible for Run Now.
+		if len(rules) > 0 {
+			if err := tx.UpdateIncomingPaymentAllocated(ctx, in.UserID, payment.ID, payment.AmountKobo); err != nil {
+				return err
+			}
 		}
 
 		if err := tx.UpdateWalletBalances(ctx, mainWallet); err != nil {
