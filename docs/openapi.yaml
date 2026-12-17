@@ -380,7 +380,7 @@ paths:
       summary: Admin ledger-to-projection reconciliation report (audited)
       security: [{ BearerAuth: [] }]
       responses:
-        '200': { description: Reconciliation report with any balance mismatches, polling interval, and last sweep timestamp }
+        '200': { description: Reconciliation report with wallet/fee mismatches, total_provider_fees_kobo, ledger_provider_fees_kobo, polling_interval_seconds, and last_successful_sweep_at }
         '403': { description: Forbidden for non-admin }
   /api/v1/salary-account/provision:
     post:
@@ -392,10 +392,10 @@ paths:
         '422': { description: Gateway refused or identity required }
   /api/v1/me/salary-account:
     get:
-      summary: Get current user's provisioned virtual salary account
+      summary: Get current user's provisioned virtual salary account (including all partner bank accounts[])
       security: [{ BearerAuth: [] }]
       responses:
-        '200': { description: Virtual salary account }
+        '200': { description: Virtual salary account with primary fields and accounts[] list }
         '404': { description: Not yet provisioned }
   /api/v1/banks:
     get:

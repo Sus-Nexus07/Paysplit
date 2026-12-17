@@ -51,6 +51,15 @@ func (a *ServiceAdapter) ProvisionVirtualAccount(ctx context.Context, in service
 		if va.Accounts[0].AccountName != "" {
 			out.AccountName = va.Accounts[0].AccountName
 		}
+		out.Accounts = make([]domain.VirtualAccountBank, 0, len(va.Accounts))
+		for _, a := range va.Accounts {
+			out.Accounts = append(out.Accounts, domain.VirtualAccountBank{
+				BankCode:      a.BankCode,
+				BankName:      a.BankName,
+				AccountNumber: a.AccountNumber,
+				AccountName:   a.AccountName,
+			})
+		}
 	}
 	return out, nil
 }

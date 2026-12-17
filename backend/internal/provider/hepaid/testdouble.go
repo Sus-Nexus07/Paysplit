@@ -116,6 +116,12 @@ func (td *TestDoubleServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 					AccountNumber: "6254727989",
 					AccountName:   req.AccountName,
 				},
+				{
+					BankCode:      "035",
+					BankName:      "Wema Bank",
+					AccountNumber: "0012345678",
+					AccountName:   req.AccountName,
+				},
 			},
 			IdentityType: req.Identity.Type,
 			Gateway:      "monnify",

@@ -29,6 +29,7 @@ type ProvisionedVirtualAccount struct {
 	BankCode          string
 	AccountNumber     string
 	AccountName       string
+	Accounts          []domain.VirtualAccountBank
 	FailureReason     string
 }
 

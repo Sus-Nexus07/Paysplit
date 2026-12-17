@@ -157,10 +157,10 @@ func TestPG_HePaid_Provisioning_And_BeneficiaryLookup(t *testing.T) {
 		t.Fatalf("BVN leaked into audit_logs!")
 	}
 
-	// GET /api/v1/me/salary-account
+	// GET /api/v1/me/salary-account must return all partner bank accounts[]
 	getSA := doReq(router, http.MethodGet, "/api/v1/me/salary-account", token, nil, nil)
-	if getSA.Code != http.StatusOK || !strings.Contains(getSA.Body.String(), "6254727989") {
-		t.Fatalf("GET /me/salary-account failed: %d %s", getSA.Code, getSA.Body.String())
+	if getSA.Code != http.StatusOK || !strings.Contains(getSA.Body.String(), "6254727989") || !strings.Contains(getSA.Body.String(), "0012345678") {
+		t.Fatalf("GET /me/salary-account failed or missing all accounts[]: %d %s", getSA.Code, getSA.Body.String())
 	}
 
 	// GET /api/v1/banks & POST /api/v1/beneficiaries/lookup
@@ -237,6 +237,7 @@ func TestPG_HePaid_Webhook_Concurrency_And_PollingInterchangeability(t *testing.
 				"status":     "Succeeded",
 				"amount":     10000000,
 				"amountPaid": 10000000,
+				"fee":        25000,
 				"currency":   "NGN",
 				"paidAt":     time.Now().UTC().Format(time.RFC3339),
 			},
@@ -267,9 +268,9 @@ func TestPG_HePaid_Webhook_Concurrency_And_PollingInterchangeability(t *testing.
 
 	// Also add the SAME credit + a PENDING credit + a SECOND confirmed credit to the polling test double, then sweep!
 	td.VATransactions[vaRef] = []hepaid.Transaction{
-		{ID: "hp_tx_1", Reference: txRef, Status: "Succeeded", Amount: 10000000, AmountPaid: 10000000, Currency: "NGN", PaidAt: time.Now().UTC().Format(time.RFC3339)},
+		{ID: "hp_tx_1", Reference: txRef, Status: "Succeeded", Amount: 10000000, AmountPaid: 10000000, Fee: 25000, Currency: "NGN", PaidAt: time.Now().UTC().Format(time.RFC3339)},
 		{ID: "hp_tx_pending", Reference: "va-MNFY-pending-2", Status: "Pending", Amount: 5000000, AmountPaid: 5000000, Currency: "NGN", CreatedAt: time.Now().UTC().Format(time.RFC3339)},
-		{ID: "hp_tx_poll", Reference: "va-MNFY-poll-3", Status: "Succeeded", Amount: 5000000, AmountPaid: 5000000, Currency: "NGN", PaidAt: time.Now().UTC().Format(time.RFC3339)},
+		{ID: "hp_tx_poll", Reference: "va-MNFY-poll-3", Status: "Succeeded", Amount: 5000000, AmountPaid: 5000000, Fee: 15000, Currency: "NGN", PaidAt: time.Now().UTC().Format(time.RFC3339)},
 	}
 
 	// Wrong sweep secret -> 401.
@@ -319,6 +320,10 @@ func TestPG_HePaid_Webhook_Concurrency_And_PollingInterchangeability(t *testing.
 	_ = json.Unmarshal(reconRec.Body.Bytes(), &reconBody)
 	if reconBody.Data.PollingIntervalSeconds != 45 || reconBody.Data.LastSuccessfulSweepAt == nil || reconBody.Data.MismatchCount != 0 {
 		t.Fatalf("unexpected reconciliation report: %+v", reconBody.Data)
+	}
+	if reconBody.Data.TotalProviderFeesKobo != 40000 || reconBody.Data.LedgerProviderFeesKobo != 40000 {
+		t.Fatalf("expected credit fees=40000 in reconciliation, got total=%d ledger=%d",
+			reconBody.Data.TotalProviderFeesKobo, reconBody.Data.LedgerProviderFeesKobo)
 	}
 
 	assertLedgerInvariants(t, pool)
@@ -418,6 +423,20 @@ func TestPG_HePaid_TransferWorker_Race_Timeout_And_Outcome(t *testing.T) {
 	}
 	if trStatus != "success" {
 		t.Fatalf("expected final status 'success' to never regress, got %q", trStatus)
+	}
+
+	// Verify transfer fee (2500 kobo) is booked on provider_fee_expense without reducing user balance.
+	var ledgerFees domain.Kobo
+	if err := pool.QueryRow(context.Background(), `
+		SELECT COALESCE(SUM(le.amount_kobo), 0)
+		FROM ledger_entries le
+		JOIN ledger_accounts la ON la.id = le.ledger_account_id
+		WHERE la.account_type = 'provider_fee_expense' AND le.entry_type = 'debit'
+	`).Scan(&ledgerFees); err != nil {
+		t.Fatalf("query provider_fee_expense: %v", err)
+	}
+	if ledgerFees != 2500 {
+		t.Fatalf("expected transfer fee=2500 booked on provider_fee_expense, got %d", ledgerFees)
 	}
 
 	assertLedgerInvariants(t, pool)

@@ -139,6 +139,7 @@ func (o *PaymentOrchestrator) ProvisionSalaryAccount(ctx context.Context, userID
 			AccountName:       res.AccountName,
 			ProviderReference: provRef,
 			Status:            status,
+			Accounts:          res.Accounts,
 		})
 		if err != nil {
 			return err
@@ -180,6 +181,7 @@ func (o *PaymentOrchestrator) RecordIncomingCredit(
 	ctx context.Context,
 	provider, accountRef, providerRef string,
 	amountKobo domain.Kobo,
+	feeKobo domain.Kobo,
 	status string,
 	paidAt time.Time,
 	rawPayload []byte,
@@ -193,6 +195,7 @@ func (o *PaymentOrchestrator) RecordIncomingCredit(
 
 	var paymentID string
 	var userID string
+	var effectiveFee domain.Kobo
 	var shouldSplit bool
 
 	err := o.store.WithTx(ctx, func(tx repository.TxStore) error {
@@ -205,6 +208,10 @@ func (o *PaymentOrchestrator) RecordIncomingCredit(
 		existing, err := tx.GetIncomingPaymentByProviderRef(ctx, provider, providerRef)
 		if err == nil {
 			paymentID = existing.ID
+			effectiveFee = existing.FeeKobo
+			if effectiveFee == 0 && feeKobo > 0 {
+				effectiveFee = feeKobo
+			}
 			if existing.Status == "pending" && status == "confirmed" {
 				if err := tx.ConfirmPendingIncomingPayment(ctx, existing.ID, paidAt, rawPayload); err != nil {
 					return err
@@ -218,6 +225,7 @@ func (o *PaymentOrchestrator) RecordIncomingCredit(
 		}
 
 		paymentID = generateServiceID("inc")
+		effectiveFee = feeKobo
 		var confirmedAt *time.Time
 		if status == "confirmed" {
 			t := paidAt
@@ -234,6 +242,7 @@ func (o *PaymentOrchestrator) RecordIncomingCredit(
 			Provider:            provider,
 			ProviderReference:   providerRef,
 			AmountKobo:          amountKobo,
+			FeeKobo:             feeKobo,
 			Currency:            "NGN",
 			Status:              status,
 			ConfirmedAt:         confirmedAt,
@@ -245,13 +254,19 @@ func (o *PaymentOrchestrator) RecordIncomingCredit(
 	}
 
 	if shouldSplit {
-		_, err := o.payCycleSvc.ProcessIncomingSalary(ctx, ProcessSalaryInput{
+		if _, err := o.payCycleSvc.ProcessIncomingSalary(ctx, ProcessSalaryInput{
 			UserID:            userID,
 			IncomingPaymentID: paymentID,
 			IdempotencyKey:    "auto:" + paymentID,
 			TriggerType:       domain.TriggerAutomatic,
-		})
-		return err
+		}); err != nil {
+			return err
+		}
+		if effectiveFee > 0 {
+			if err := o.bookProviderFee(ctx, userID, "credit_fee:"+paymentID, providerRef, "Organization provider fee for incoming credit", domain.LedgerExternalClearing, effectiveFee); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -312,7 +327,17 @@ func (o *PaymentOrchestrator) ApplyTransferOutcome(
 
 	switch outcomeStatus {
 	case "success":
-		return o.payCycleSvc.CompleteTransfer(ctx, tr.ID, providerRef)
+		if err := o.payCycleSvc.CompleteTransfer(ctx, tr.ID, providerRef); err != nil {
+			return err
+		}
+		effectiveFee := feeKobo
+		if effectiveFee == 0 {
+			effectiveFee = tr.FeeKobo
+		}
+		if effectiveFee > 0 {
+			return o.bookProviderFee(ctx, tr.UserID, "transfer_fee:"+tr.ID, tr.ID, "Organization provider fee for transfer", domain.LedgerExternalPayout, effectiveFee)
+		}
+		return nil
 	case "failed":
 		return o.payCycleSvc.FailTransfer(ctx, tr.ID, failureReason)
 	case "reversed":
@@ -376,7 +401,7 @@ func (o *PaymentOrchestrator) processParsedWebhookEvent(ctx context.Context, pro
 
 	switch ev.EventType {
 	case "virtual_account.credited":
-		procErr = o.RecordIncomingCredit(ctx, provider, ev.AccountRef, ev.ProviderReference, ev.AmountKobo, ev.Status, ev.PaidAt, ev.RawPayload)
+		procErr = o.RecordIncomingCredit(ctx, provider, ev.AccountRef, ev.ProviderReference, ev.AmountKobo, ev.FeeKobo, ev.Status, ev.PaidAt, ev.RawPayload)
 	case "transfer.succeeded":
 		procErr = o.ApplyTransferOutcome(ctx, provider, ev.TransferReference, "success", ev.ProviderReference, ev.FeeKobo, "")
 	case "transfer.failed":
@@ -646,7 +671,7 @@ func (o *PaymentOrchestrator) RunSweep(ctx context.Context) (SweepResult, error)
 					}
 					for _, c := range credits {
 						res.CreditsPolled++
-						_ = o.RecordIncomingCredit(ctx, o.providerName, ca.ProviderReference, c.ProviderReference, c.AmountKobo, c.Status, c.PaidAt, c.RawPayload)
+						_ = o.RecordIncomingCredit(ctx, o.providerName, ca.ProviderReference, c.ProviderReference, c.AmountKobo, c.FeeKobo, c.Status, c.PaidAt, c.RawPayload)
 					}
 					if page*25 >= total {
 						break
@@ -688,6 +713,38 @@ func (o *PaymentOrchestrator) recordSweep(ctx context.Context, status string, re
 			ErrorMessage:       errMsg,
 			StartedAt:          startedAt,
 			CompletedAt:        &completedAt,
+		})
+	})
+}
+
+func (o *PaymentOrchestrator) bookProviderFee(ctx context.Context, userID, idemKey, reference, description string, counterAccount domain.LedgerAccountType, feeKobo domain.Kobo) error {
+	if feeKobo <= 0 {
+		return nil
+	}
+	return o.store.WithTx(ctx, func(tx repository.TxStore) error {
+		if _, err := tx.GetLedgerTransactionByIdempotencyKey(ctx, idemKey); err == nil {
+			return nil
+		} else if !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+		feeAcc, err := tx.GetOrCreateLedgerAccount(ctx, userID, domain.LedgerProviderFeeExpense)
+		if err != nil {
+			return err
+		}
+		counterAcc, err := tx.GetOrCreateLedgerAccount(ctx, userID, counterAccount)
+		if err != nil {
+			return err
+		}
+		return tx.PostLedgerTransaction(ctx, domain.LedgerTransaction{
+			UserID:         userID,
+			IdempotencyKey: idemKey,
+			Description:    description,
+			Reference:      reference,
+			Entries: []domain.LedgerEntry{
+				{LedgerAccountID: feeAcc.ID, EntryType: domain.EntryDebit, AmountKobo: feeKobo},
+				{LedgerAccountID: counterAcc.ID, EntryType: domain.EntryCredit, AmountKobo: feeKobo},
+			},
+			CreatedAt: time.Now().UTC(),
 		})
 	})
 }
