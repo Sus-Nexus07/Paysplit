@@ -32,3 +32,9 @@ For PostgreSQL integration tests, set `PAYSPLIT_TEST_DATABASE_URL` pointing to a
 The API server sends strict API security headers (`X-Content-Type-Options`, `Content-Security-Policy: default-src 'none'`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options: DENY`, `Cache-Control: no-store` on `/api/v1/*`, and conditional HSTS in production).
 
 **Frontend Phase Task:** When deploying the web frontend (Vercel / Netlify / Render), the frontend host must also configure its own security headers and a frontend `Content-Security-Policy` in its hosting config file (e.g., `vercel.json` or `netlify.toml`).
+
+## HePaid Webhooks & Polling Fallback
+
+- **Public HTTPS required for webhooks (even in test mode):** HePaid refuses `localhost` and private IP addresses when registering webhook endpoints. For local development with webhooks, expose the backend via a public HTTPS tunnel (e.g. Cloudflare Tunnel or ngrok) pointing to `POST /webhooks/hepaid` and set `HEPAID_WEBHOOK_SECRET` (`whsec_...`).
+- **Polling-first fallback:** `HEPAID_WEBHOOK_SECRET` is optional. If it is unset, `POST /webhooks/hepaid` returns `404` (unsigned events are never accepted), the server logs a startup warning, and all incoming credits and transfer outcomes are reconciled via polling.
+- **Sweeper job (`POST /internal/jobs/sweep` and `cmd/sweep`):** An external scheduler (such as GitHub Actions cron or a free uptime pinger) can call `POST /internal/jobs/sweep` with header `X-Sweep-Secret: <SWEEP_SECRET>`, or run `go run ./cmd/sweep`. The sweeper is idempotent and processes pending webhook events, submits pending transfers, polls stuck processing transfers, polls active virtual-account credits, and records ledger reconciliation status.

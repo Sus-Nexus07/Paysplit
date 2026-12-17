@@ -380,8 +380,45 @@ paths:
       summary: Admin ledger-to-projection reconciliation report (audited)
       security: [{ BearerAuth: [] }]
       responses:
-        '200': { description: Reconciliation report with any balance mismatches }
+        '200': { description: Reconciliation report with any balance mismatches, polling interval, and last sweep timestamp }
         '403': { description: Forbidden for non-admin }
+  /api/v1/salary-account/provision:
+    post:
+      summary: Provision HePaid virtual salary account (KYC approved required; BVN/NIN kept in memory only)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Provisioned virtual salary account }
+        '403': { description: KYC verification required }
+        '422': { description: Gateway refused or identity required }
+  /api/v1/me/salary-account:
+    get:
+      summary: Get current user's provisioned virtual salary account
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Virtual salary account }
+        '404': { description: Not yet provisioned }
+  /api/v1/banks:
+    get:
+      summary: List supported Nigerian banks (cached)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Bank list }
+        '503': { description: Provider not configured }
+  /webhooks/hepaid:
+    post:
+      summary: Public HePaid webhook receiver (HMAC-SHA256 verified; 404 when HEPAID_WEBHOOK_SECRET is unset)
+      responses:
+        '200': { description: Event accepted }
+        '400': { description: Invalid or stale signature }
+        '404': { description: Webhooks disabled }
+  /internal/jobs/sweep:
+    post:
+      summary: Idempotent background sweeper (protected by X-Sweep-Secret; 404 when SWEEP_SECRET is unset)
+      parameters: [{ name: X-Sweep-Secret, in: header, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Sweep summary and reconciliation report }
+        '401': { description: Invalid sweep secret }
+        '404': { description: Sweeper endpoint disabled }
   /dev/simulate-payin:
     post:
       summary: Development-only pay-in stub (APP_ENV=development only; 404 otherwise)
