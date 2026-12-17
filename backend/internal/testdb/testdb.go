@@ -60,7 +60,7 @@ func OpenPool(t *testing.T) *pgxpool.Pool {
 	}
 	cfg.ConnConfig.RuntimeParams["search_path"] = schemaName
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 
 	adminPool, err := repository.NewPostgresPool(ctx, dsn)
@@ -95,7 +95,7 @@ func OpenPool(t *testing.T) *pgxpool.Pool {
 
 	t.Cleanup(func() {
 		pool.Close()
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cleanupCancel()
 		if ap, err := repository.NewPostgresPool(cleanupCtx, dsn); err == nil {
 			_, _ = ap.Exec(cleanupCtx, `DROP SCHEMA IF EXISTS `+schemaName+` CASCADE`)
