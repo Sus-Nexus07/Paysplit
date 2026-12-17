@@ -734,6 +734,42 @@ func (t *memoryTx) ReconcileLedger(_ context.Context) (domain.ReconciliationRepo
 			})
 		}
 	}
+	var expectedFees, ledgerFees domain.Kobo
+	for _, p := range t.state.incomingPayments {
+		if p.Status == "confirmed" {
+			expectedFees += p.FeeKobo
+		}
+	}
+	for _, tr := range t.state.transfers {
+		if tr.Status == domain.TransferSuccess || tr.Status == domain.TransferReversed {
+			expectedFees += tr.FeeKobo
+		}
+	}
+	for _, ltx := range t.state.ledgerTxs {
+		for _, e := range ltx.Entries {
+			for _, acc := range t.state.ledgerAccounts {
+				if acc.ID == e.LedgerAccountID && acc.AccountType == domain.LedgerProviderFeeExpense {
+					if e.EntryType == domain.EntryDebit {
+						ledgerFees += e.AmountKobo
+					} else {
+						ledgerFees -= e.AmountKobo
+					}
+				}
+			}
+		}
+	}
+	report.TotalProviderFeesKobo = expectedFees
+	report.LedgerProviderFeesKobo = ledgerFees
+	if expectedFees != ledgerFees {
+		report.Findings = append(report.Findings, domain.ReconciliationFinding{
+			WalletType:     "platform",
+			Field:          "provider_fee_expense_kobo",
+			LedgerKobo:     ledgerFees,
+			ProjectedKobo:  expectedFees,
+			DifferenceKobo: ledgerFees - expectedFees,
+		})
+	}
+
 	report.MismatchCount = len(report.Findings)
 	return report, nil
 }

@@ -170,6 +170,7 @@ type IncomingPayment struct {
 	Provider            string
 	ProviderReference   string
 	AmountKobo          Kobo
+	FeeKobo             Kobo
 	AllocatedKobo       Kobo
 	Currency            string
 	Status              string
@@ -236,6 +237,13 @@ type AuditLog struct {
 	CreatedAt    time.Time
 }
 
+type VirtualAccountBank struct {
+	BankCode      string `json:"bank_code"`
+	BankName      string `json:"bank_name"`
+	AccountNumber string `json:"account_number"`
+	AccountName   string `json:"account_name"`
+}
+
 type CollectionAccount struct {
 	ID                string
 	UserID            string
@@ -246,6 +254,7 @@ type CollectionAccount struct {
 	AccountName       string
 	ProviderReference string
 	Status            string
+	Accounts          []VirtualAccountBank
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 }
@@ -355,6 +364,8 @@ type ReconciliationReport struct {
 	CheckedWallets         int                     `json:"checked_wallets"`
 	UnbalancedTxCount      int                     `json:"unbalanced_transactions"`
 	MismatchCount          int                     `json:"mismatch_count"`
+	TotalProviderFeesKobo  Kobo                    `json:"total_provider_fees_kobo"`
+	LedgerProviderFeesKobo Kobo                    `json:"ledger_provider_fees_kobo"`
 	PollingIntervalSeconds int                     `json:"polling_interval_seconds"`
 	LastSuccessfulSweepAt  *time.Time              `json:"last_successful_sweep_at,omitempty"`
 	Findings               []ReconciliationFinding `json:"findings"`

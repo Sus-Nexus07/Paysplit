@@ -8,11 +8,12 @@ import (
 type LedgerAccountType string
 
 const (
-	LedgerExternalClearing  LedgerAccountType = "external_clearing"
-	LedgerUserMainAvailable LedgerAccountType = "user_main_available"
-	LedgerUserMainReserved  LedgerAccountType = "user_main_reserved"
-	LedgerUserSavings       LedgerAccountType = "user_savings"
-	LedgerExternalPayout    LedgerAccountType = "external_payout"
+	LedgerExternalClearing   LedgerAccountType = "external_clearing"
+	LedgerUserMainAvailable  LedgerAccountType = "user_main_available"
+	LedgerUserMainReserved   LedgerAccountType = "user_main_reserved"
+	LedgerUserSavings        LedgerAccountType = "user_savings"
+	LedgerExternalPayout     LedgerAccountType = "external_payout"
+	LedgerProviderFeeExpense LedgerAccountType = "provider_fee_expense"
 )
 
 type LedgerEntryType string

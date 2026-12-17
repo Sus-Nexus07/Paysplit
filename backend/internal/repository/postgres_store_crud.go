@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -54,19 +55,23 @@ func (t *postgresTx) GetUserRole(ctx context.Context, userID string) (domain.Use
 
 func (t *postgresTx) GetCollectionAccount(ctx context.Context, userID string) (domain.CollectionAccount, error) {
 	var ca domain.CollectionAccount
+	var accountsRaw []byte
 	err := t.tx.QueryRow(ctx, `
 		SELECT id, user_id, provider, account_number, bank_name, bank_code, account_name,
-		       provider_reference, status, created_at, updated_at
+		       provider_reference, status, accounts, created_at, updated_at
 		FROM collection_accounts
 		WHERE user_id = $1
 		ORDER BY created_at ASC
 		LIMIT 1
 	`, userID).Scan(
 		&ca.ID, &ca.UserID, &ca.Provider, &ca.AccountNumber, &ca.BankName, &ca.BankCode,
-		&ca.AccountName, &ca.ProviderReference, &ca.Status, &ca.CreatedAt, &ca.UpdatedAt,
+		&ca.AccountName, &ca.ProviderReference, &ca.Status, &accountsRaw, &ca.CreatedAt, &ca.UpdatedAt,
 	)
 	if err != nil {
 		return domain.CollectionAccount{}, mapPGError(err)
+	}
+	if len(accountsRaw) > 0 {
+		_ = json.Unmarshal(accountsRaw, &ca.Accounts)
 	}
 	return ca, nil
 }
@@ -1055,6 +1060,34 @@ func (t *postgresTx) ReconcileLedger(ctx context.Context) (domain.Reconciliation
 	if err := rows.Err(); err != nil {
 		return report, mapPGError(err)
 	}
+
+	var creditFees, transferFees, ledgerFees int64
+	if err := t.tx.QueryRow(ctx, `SELECT COALESCE(SUM(fee_kobo), 0) FROM incoming_payments WHERE status = 'confirmed'`).Scan(&creditFees); err != nil {
+		return report, mapPGError(err)
+	}
+	if err := t.tx.QueryRow(ctx, `SELECT COALESCE(SUM(fee_kobo), 0) FROM transfers WHERE status IN ('success', 'reversed')`).Scan(&transferFees); err != nil {
+		return report, mapPGError(err)
+	}
+	if err := t.tx.QueryRow(ctx, `
+		SELECT COALESCE(SUM(CASE WHEN le.entry_type = 'debit' THEN le.amount_kobo ELSE -le.amount_kobo END), 0)
+		FROM ledger_entries le
+		JOIN ledger_accounts la ON la.id = le.ledger_account_id
+		WHERE la.account_type = 'provider_fee_expense'
+	`).Scan(&ledgerFees); err != nil {
+		return report, mapPGError(err)
+	}
+	report.TotalProviderFeesKobo = domain.Kobo(creditFees + transferFees)
+	report.LedgerProviderFeesKobo = domain.Kobo(ledgerFees)
+	if report.TotalProviderFeesKobo != report.LedgerProviderFeesKobo {
+		report.Findings = append(report.Findings, domain.ReconciliationFinding{
+			WalletType:     "platform",
+			Field:          "provider_fee_expense_kobo",
+			LedgerKobo:     report.LedgerProviderFeesKobo,
+			ProjectedKobo:  report.TotalProviderFeesKobo,
+			DifferenceKobo: report.LedgerProviderFeesKobo - report.TotalProviderFeesKobo,
+		})
+	}
+
 	report.MismatchCount = len(report.Findings)
 	return report, nil
 }
@@ -1069,11 +1102,16 @@ func (t *postgresTx) UpsertCollectionAccount(ctx context.Context, ca domain.Coll
 	if ca.Status == "" {
 		ca.Status = "active"
 	}
+	accountsBytes, err := json.Marshal(ca.Accounts)
+	if err != nil || ca.Accounts == nil {
+		accountsBytes = []byte("[]")
+	}
 	var out domain.CollectionAccount
-	err := t.tx.QueryRow(ctx, `
+	var accountsRaw []byte
+	err = t.tx.QueryRow(ctx, `
 		INSERT INTO collection_accounts (
-			id, user_id, provider, account_number, bank_name, bank_code, account_name, provider_reference, status
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			id, user_id, provider, account_number, bank_name, bank_code, account_name, provider_reference, status, accounts
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
 		ON CONFLICT (user_id, provider) DO UPDATE SET
 			account_number = EXCLUDED.account_number,
 			bank_name = EXCLUDED.bank_name,
@@ -1081,32 +1119,40 @@ func (t *postgresTx) UpsertCollectionAccount(ctx context.Context, ca domain.Coll
 			account_name = EXCLUDED.account_name,
 			provider_reference = EXCLUDED.provider_reference,
 			status = EXCLUDED.status,
+			accounts = EXCLUDED.accounts,
 			updated_at = NOW()
-		RETURNING id, user_id, provider, account_number, bank_name, bank_code, account_name, provider_reference, status, created_at, updated_at
-	`, ca.ID, ca.UserID, ca.Provider, ca.AccountNumber, ca.BankName, ca.BankCode, ca.AccountName, ca.ProviderReference, ca.Status).Scan(
+		RETURNING id, user_id, provider, account_number, bank_name, bank_code, account_name, provider_reference, status, accounts, created_at, updated_at
+	`, ca.ID, ca.UserID, ca.Provider, ca.AccountNumber, ca.BankName, ca.BankCode, ca.AccountName, ca.ProviderReference, ca.Status, string(accountsBytes)).Scan(
 		&out.ID, &out.UserID, &out.Provider, &out.AccountNumber, &out.BankName, &out.BankCode,
-		&out.AccountName, &out.ProviderReference, &out.Status, &out.CreatedAt, &out.UpdatedAt,
+		&out.AccountName, &out.ProviderReference, &out.Status, &accountsRaw, &out.CreatedAt, &out.UpdatedAt,
 	)
 	if err != nil {
 		return domain.CollectionAccount{}, mapPGError(err)
+	}
+	if len(accountsRaw) > 0 {
+		_ = json.Unmarshal(accountsRaw, &out.Accounts)
 	}
 	return out, nil
 }
 
 func (t *postgresTx) GetCollectionAccountByProviderRef(ctx context.Context, provider, providerRef string) (domain.CollectionAccount, error) {
 	var ca domain.CollectionAccount
+	var accountsRaw []byte
 	err := t.tx.QueryRow(ctx, `
 		SELECT id, user_id, provider, account_number, bank_name, bank_code, account_name,
-		       provider_reference, status, created_at, updated_at
+		       provider_reference, status, accounts, created_at, updated_at
 		FROM collection_accounts
 		WHERE provider = $1 AND provider_reference = $2
 		LIMIT 1
 	`, provider, providerRef).Scan(
 		&ca.ID, &ca.UserID, &ca.Provider, &ca.AccountNumber, &ca.BankName, &ca.BankCode,
-		&ca.AccountName, &ca.ProviderReference, &ca.Status, &ca.CreatedAt, &ca.UpdatedAt,
+		&ca.AccountName, &ca.ProviderReference, &ca.Status, &accountsRaw, &ca.CreatedAt, &ca.UpdatedAt,
 	)
 	if err != nil {
 		return domain.CollectionAccount{}, mapPGError(err)
+	}
+	if len(accountsRaw) > 0 {
+		_ = json.Unmarshal(accountsRaw, &ca.Accounts)
 	}
 	return ca, nil
 }
@@ -1117,7 +1163,7 @@ func (t *postgresTx) ListActiveCollectionAccounts(ctx context.Context, provider 
 	}
 	rows, err := t.tx.Query(ctx, `
 		SELECT id, user_id, provider, account_number, bank_name, bank_code, account_name,
-		       provider_reference, status, created_at, updated_at
+		       provider_reference, status, accounts, created_at, updated_at
 		FROM collection_accounts
 		WHERE provider = $1 AND status = 'active'
 		ORDER BY created_at ASC, id ASC
@@ -1131,11 +1177,15 @@ func (t *postgresTx) ListActiveCollectionAccounts(ctx context.Context, provider 
 	var out []domain.CollectionAccount
 	for rows.Next() {
 		var ca domain.CollectionAccount
+		var accountsRaw []byte
 		if err := rows.Scan(
 			&ca.ID, &ca.UserID, &ca.Provider, &ca.AccountNumber, &ca.BankName, &ca.BankCode,
-			&ca.AccountName, &ca.ProviderReference, &ca.Status, &ca.CreatedAt, &ca.UpdatedAt,
+			&ca.AccountName, &ca.ProviderReference, &ca.Status, &accountsRaw, &ca.CreatedAt, &ca.UpdatedAt,
 		); err != nil {
 			return nil, mapPGError(err)
+		}
+		if len(accountsRaw) > 0 {
+			_ = json.Unmarshal(accountsRaw, &ca.Accounts)
 		}
 		out = append(out, ca)
 	}

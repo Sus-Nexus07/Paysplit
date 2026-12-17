@@ -215,10 +215,10 @@ func (t *postgresTx) SaveIncomingPayment(ctx context.Context, payment domain.Inc
 	_, err := t.tx.Exec(ctx, `
 		INSERT INTO incoming_payments (
 			id, user_id, collection_account_id, provider, provider_reference,
-			amount_kobo, allocated_kobo, currency, status, confirmed_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			amount_kobo, fee_kobo, allocated_kobo, currency, status, confirmed_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 	`, payment.ID, payment.UserID, payment.CollectionAccountID, payment.Provider,
-		payment.ProviderReference, int64(payment.AmountKobo), int64(payment.AllocatedKobo), payment.Currency,
+		payment.ProviderReference, int64(payment.AmountKobo), int64(payment.FeeKobo), int64(payment.AllocatedKobo), payment.Currency,
 		payment.Status, payment.ConfirmedAt,
 	)
 	return mapPGError(err)
