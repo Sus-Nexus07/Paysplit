@@ -19,10 +19,8 @@ type Config struct {
 	TrustedProxy      bool
 	TrustedProxyCount int
 
-	SupabaseURL            string
-	SupabaseAnonKey        string
-	SupabaseServiceRoleKey string
-	DatabaseURL            string
+	SupabaseURL string
+	DatabaseURL string
 
 	VerifiedSingleTxLimitKobo   int64
 	UnverifiedSingleTxLimitKobo int64
@@ -34,7 +32,6 @@ type Config struct {
 	DojahPrivateKey string
 
 	HePaidBaseURL       string
-	HePaidAPIKey        string
 	HePaidSecretKey     string
 	HePaidWebhookSecret string
 
@@ -111,8 +108,6 @@ func Load() (Config, error) {
 		TrustedProxy:                trustedProxy,
 		TrustedProxyCount:           trustedProxyCount,
 		SupabaseURL:                 strings.TrimSpace(os.Getenv("SUPABASE_URL")),
-		SupabaseAnonKey:             strings.TrimSpace(os.Getenv("SUPABASE_ANON_KEY")),
-		SupabaseServiceRoleKey:      strings.TrimSpace(os.Getenv("SUPABASE_SERVICE_ROLE_KEY")),
 		DatabaseURL:                 strings.TrimSpace(os.Getenv("DATABASE_URL")),
 		VerifiedSingleTxLimitKobo:   verifiedLimit,
 		UnverifiedSingleTxLimitKobo: unverifiedLimit,
@@ -124,7 +119,6 @@ func Load() (Config, error) {
 		DojahPrivateKey: strings.TrimSpace(os.Getenv("DOJAH_PRIVATE_KEY")),
 
 		HePaidBaseURL:          strings.TrimSpace(os.Getenv("HEPAID_BASE_URL")),
-		HePaidAPIKey:           strings.TrimSpace(os.Getenv("HEPAID_API_KEY")),
 		HePaidSecretKey:        strings.TrimSpace(os.Getenv("HEPAID_SECRET_KEY")),
 		HePaidWebhookSecret:    strings.TrimSpace(os.Getenv("HEPAID_WEBHOOK_SECRET")),
 		SweepSecret:            strings.TrimSpace(os.Getenv("SWEEP_SECRET")),
