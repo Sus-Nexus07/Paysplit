@@ -201,6 +201,9 @@ type Transfer struct {
 	IdempotencyKey    string
 	Provider          string
 	ProviderReference string
+	FeeKobo           Kobo
+	AttemptCount      int
+	NextRetryAt       *time.Time
 	Status            TransferStatus
 	FailureReason     string
 	InitiatedAt       *time.Time
@@ -348,9 +351,50 @@ type ReconciliationFinding struct {
 
 // ReconciliationReport summarizes a full ledger-to-projection reconciliation pass.
 type ReconciliationReport struct {
-	CheckedUsers      int                     `json:"checked_users"`
-	CheckedWallets    int                     `json:"checked_wallets"`
-	UnbalancedTxCount int                     `json:"unbalanced_transactions"`
-	MismatchCount     int                     `json:"mismatch_count"`
-	Findings          []ReconciliationFinding `json:"findings"`
+	CheckedUsers           int                     `json:"checked_users"`
+	CheckedWallets         int                     `json:"checked_wallets"`
+	UnbalancedTxCount      int                     `json:"unbalanced_transactions"`
+	MismatchCount          int                     `json:"mismatch_count"`
+	PollingIntervalSeconds int                     `json:"polling_interval_seconds"`
+	LastSuccessfulSweepAt  *time.Time              `json:"last_successful_sweep_at,omitempty"`
+	Findings               []ReconciliationFinding `json:"findings"`
+}
+
+type WebhookEvent struct {
+	ID             string
+	Provider       string
+	EventID        string
+	EventType      string
+	SignatureValid bool
+	Payload        []byte
+	Status         string // received, processed, ignored, failed
+	ErrorMessage   string
+	ProcessedAt    *time.Time
+	CreatedAt      time.Time
+}
+
+type TransferAttempt struct {
+	ID                string
+	TransferID        string
+	UserID            string
+	AttemptNumber     int
+	Status            string
+	ProviderReference string
+	FeeKobo           Kobo
+	ErrorCode         string
+	ErrorMessage      string
+	CreatedAt         time.Time
+}
+
+type SweepRun struct {
+	ID                 string
+	Status             string // running, succeeded, failed
+	EventsProcessed    int
+	TransfersSubmitted int
+	TransfersPolled    int
+	CreditsPolled      int
+	MismatchCount      int
+	ErrorMessage       string
+	StartedAt          time.Time
+	CompletedAt        *time.Time
 }

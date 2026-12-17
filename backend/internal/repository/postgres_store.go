@@ -402,8 +402,8 @@ func (t *postgresTx) PostLedgerTransaction(ctx context.Context, ltx domain.Ledge
 func (t *postgresTx) GetTransfer(ctx context.Context, transferID string) (domain.Transfer, error) {
 	return t.scanTransfer(ctx, `
 		SELECT id, user_id, pay_cycle_id, beneficiary_id, split_rule_id, amount_kobo,
-		       idempotency_key, provider, provider_reference, status, failure_reason,
-		       initiated_at, completed_at, created_at, updated_at
+		       idempotency_key, provider, provider_reference, fee_kobo, attempt_count, next_retry_at,
+		       status, failure_reason, initiated_at, completed_at, created_at, updated_at
 		FROM transfers
 		WHERE id = $1
 		FOR UPDATE
@@ -413,8 +413,8 @@ func (t *postgresTx) GetTransfer(ctx context.Context, transferID string) (domain
 func (t *postgresTx) GetTransferByIdempotencyKey(ctx context.Context, idempotencyKey string) (domain.Transfer, error) {
 	return t.scanTransfer(ctx, `
 		SELECT id, user_id, pay_cycle_id, beneficiary_id, split_rule_id, amount_kobo,
-		       idempotency_key, provider, provider_reference, status, failure_reason,
-		       initiated_at, completed_at, created_at, updated_at
+		       idempotency_key, provider, provider_reference, fee_kobo, attempt_count, next_retry_at,
+		       status, failure_reason, initiated_at, completed_at, created_at, updated_at
 		FROM transfers
 		WHERE idempotency_key = $1
 	`, idempotencyKey)
@@ -424,11 +424,11 @@ func (t *postgresTx) scanTransfer(ctx context.Context, query string, arg any) (d
 	var tr domain.Transfer
 	var splitRuleID, providerRef sql.NullString
 	var status string
-	var amountKobo int64
+	var amountKobo, feeKobo int64
 	err := t.tx.QueryRow(ctx, query, arg).Scan(
 		&tr.ID, &tr.UserID, &tr.PayCycleID, &tr.BeneficiaryID, &splitRuleID, &amountKobo,
-		&tr.IdempotencyKey, &tr.Provider, &providerRef, &status, &tr.FailureReason,
-		&tr.InitiatedAt, &tr.CompletedAt, &tr.CreatedAt, &tr.UpdatedAt,
+		&tr.IdempotencyKey, &tr.Provider, &providerRef, &feeKobo, &tr.AttemptCount, &tr.NextRetryAt,
+		&status, &tr.FailureReason, &tr.InitiatedAt, &tr.CompletedAt, &tr.CreatedAt, &tr.UpdatedAt,
 	)
 	if err != nil {
 		return domain.Transfer{}, mapPGError(err)
@@ -437,6 +437,7 @@ func (t *postgresTx) scanTransfer(ctx context.Context, query string, arg any) (d
 	tr.ProviderReference = providerRef.String
 	tr.Status = domain.TransferStatus(status)
 	tr.AmountKobo = domain.Kobo(amountKobo)
+	tr.FeeKobo = domain.Kobo(feeKobo)
 	return tr, nil
 }
 
@@ -462,11 +463,12 @@ func (t *postgresTx) CreateTransfer(ctx context.Context, transfer domain.Transfe
 func (t *postgresTx) UpdateTransfer(ctx context.Context, transfer domain.Transfer) error {
 	tag, err := t.tx.Exec(ctx, `
 		UPDATE transfers
-		SET provider_reference = $1, status = $2, failure_reason = $3,
-		    initiated_at = $4, completed_at = $5, updated_at = NOW()
-		WHERE id = $6 AND user_id = $7
-	`, nullableText(transfer.ProviderReference), string(transfer.Status), transfer.FailureReason,
-		transfer.InitiatedAt, transfer.CompletedAt, transfer.ID, transfer.UserID,
+		SET provider_reference = $1, fee_kobo = $2, attempt_count = $3, next_retry_at = $4,
+		    status = $5, failure_reason = $6, initiated_at = $7, completed_at = $8, updated_at = NOW()
+		WHERE id = $9 AND user_id = $10
+	`, nullableText(transfer.ProviderReference), int64(transfer.FeeKobo), transfer.AttemptCount, transfer.NextRetryAt,
+		string(transfer.Status), transfer.FailureReason, transfer.InitiatedAt, transfer.CompletedAt,
+		transfer.ID, transfer.UserID,
 	)
 	if err != nil {
 		return mapPGError(err)

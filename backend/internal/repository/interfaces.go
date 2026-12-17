@@ -42,6 +42,9 @@ type TxStore interface {
 	UpdateProfileSettings(ctx context.Context, userID, country, phone string, expectedSalaryDay *int) (domain.Profile, error)
 	GetUserRole(ctx context.Context, userID string) (domain.UserRole, error)
 	GetCollectionAccount(ctx context.Context, userID string) (domain.CollectionAccount, error)
+	UpsertCollectionAccount(ctx context.Context, ca domain.CollectionAccount) (domain.CollectionAccount, error)
+	GetCollectionAccountByProviderRef(ctx context.Context, provider, providerRef string) (domain.CollectionAccount, error)
+	ListActiveCollectionAccounts(ctx context.Context, provider string, limit, offset int) ([]domain.CollectionAccount, error)
 
 	GetOrCreateMainWallet(ctx context.Context, userID string) (domain.Wallet, error)
 	GetWalletByID(ctx context.Context, userID, walletID string) (domain.Wallet, error)
@@ -66,7 +69,9 @@ type TxStore interface {
 	DeleteSplitRule(ctx context.Context, userID, ruleID string) error
 
 	GetIncomingPayment(ctx context.Context, userID, incomingPaymentID string) (domain.IncomingPayment, error)
+	GetIncomingPaymentByProviderRef(ctx context.Context, provider, providerRef string) (domain.IncomingPayment, error)
 	SaveIncomingPayment(ctx context.Context, payment domain.IncomingPayment) error
+	ConfirmPendingIncomingPayment(ctx context.Context, paymentID string, confirmedAt time.Time, rawPayload []byte) error
 	ListConfirmedUnallocatedPayments(ctx context.Context, userID string) ([]domain.IncomingPayment, error)
 	UpdateIncomingPaymentAllocated(ctx context.Context, userID, paymentID string, allocatedKobo domain.Kobo) error
 	SumConfirmedSalary(ctx context.Context, userID string, from, to *time.Time) (domain.Kobo, error)
@@ -94,8 +99,19 @@ type TxStore interface {
 
 	GetTransfer(ctx context.Context, transferID string) (domain.Transfer, error)
 	GetTransferByIdempotencyKey(ctx context.Context, idempotencyKey string) (domain.Transfer, error)
+	GetTransferByProviderRef(ctx context.Context, provider, providerRef string) (domain.Transfer, error)
+	ClaimPendingTransfers(ctx context.Context, limit int) ([]domain.Transfer, error)
+	ListProcessingTransfers(ctx context.Context, limit int) ([]domain.Transfer, error)
 	CreateTransfer(ctx context.Context, transfer domain.Transfer) error
 	UpdateTransfer(ctx context.Context, transfer domain.Transfer) error
+	CreateTransferAttempt(ctx context.Context, attempt domain.TransferAttempt) error
+
+	InsertWebhookEvent(ctx context.Context, ev domain.WebhookEvent) (bool, error)
+	UpdateWebhookEventStatus(ctx context.Context, provider, eventID, status, errMsg string) error
+	ListUnprocessedWebhookEvents(ctx context.Context, provider string, limit int) ([]domain.WebhookEvent, error)
+
+	RecordSweepRun(ctx context.Context, run domain.SweepRun) error
+	GetLastSuccessfulSweepAt(ctx context.Context) (*time.Time, error)
 
 	ListTransactions(ctx context.Context, userID string, filter TransactionFilter) ([]domain.TransactionRecord, int, error)
 	GetTransactionByID(ctx context.Context, userID, txID string) (domain.TransactionRecord, error)

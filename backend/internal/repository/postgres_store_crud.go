@@ -1058,3 +1058,338 @@ func (t *postgresTx) ReconcileLedger(ctx context.Context) (domain.Reconciliation
 	report.MismatchCount = len(report.Findings)
 	return report, nil
 }
+
+func (t *postgresTx) UpsertCollectionAccount(ctx context.Context, ca domain.CollectionAccount) (domain.CollectionAccount, error) {
+	if ca.ID == "" {
+		ca.ID = NewUUID()
+	}
+	if ca.Provider == "" {
+		ca.Provider = "hepaid"
+	}
+	if ca.Status == "" {
+		ca.Status = "active"
+	}
+	var out domain.CollectionAccount
+	err := t.tx.QueryRow(ctx, `
+		INSERT INTO collection_accounts (
+			id, user_id, provider, account_number, bank_name, bank_code, account_name, provider_reference, status
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		ON CONFLICT (user_id, provider) DO UPDATE SET
+			account_number = EXCLUDED.account_number,
+			bank_name = EXCLUDED.bank_name,
+			bank_code = EXCLUDED.bank_code,
+			account_name = EXCLUDED.account_name,
+			provider_reference = EXCLUDED.provider_reference,
+			status = EXCLUDED.status,
+			updated_at = NOW()
+		RETURNING id, user_id, provider, account_number, bank_name, bank_code, account_name, provider_reference, status, created_at, updated_at
+	`, ca.ID, ca.UserID, ca.Provider, ca.AccountNumber, ca.BankName, ca.BankCode, ca.AccountName, ca.ProviderReference, ca.Status).Scan(
+		&out.ID, &out.UserID, &out.Provider, &out.AccountNumber, &out.BankName, &out.BankCode,
+		&out.AccountName, &out.ProviderReference, &out.Status, &out.CreatedAt, &out.UpdatedAt,
+	)
+	if err != nil {
+		return domain.CollectionAccount{}, mapPGError(err)
+	}
+	return out, nil
+}
+
+func (t *postgresTx) GetCollectionAccountByProviderRef(ctx context.Context, provider, providerRef string) (domain.CollectionAccount, error) {
+	var ca domain.CollectionAccount
+	err := t.tx.QueryRow(ctx, `
+		SELECT id, user_id, provider, account_number, bank_name, bank_code, account_name,
+		       provider_reference, status, created_at, updated_at
+		FROM collection_accounts
+		WHERE provider = $1 AND provider_reference = $2
+		LIMIT 1
+	`, provider, providerRef).Scan(
+		&ca.ID, &ca.UserID, &ca.Provider, &ca.AccountNumber, &ca.BankName, &ca.BankCode,
+		&ca.AccountName, &ca.ProviderReference, &ca.Status, &ca.CreatedAt, &ca.UpdatedAt,
+	)
+	if err != nil {
+		return domain.CollectionAccount{}, mapPGError(err)
+	}
+	return ca, nil
+}
+
+func (t *postgresTx) ListActiveCollectionAccounts(ctx context.Context, provider string, limit, offset int) ([]domain.CollectionAccount, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := t.tx.Query(ctx, `
+		SELECT id, user_id, provider, account_number, bank_name, bank_code, account_name,
+		       provider_reference, status, created_at, updated_at
+		FROM collection_accounts
+		WHERE provider = $1 AND status = 'active'
+		ORDER BY created_at ASC, id ASC
+		LIMIT $2 OFFSET $3
+	`, provider, limit, offset)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	defer rows.Close()
+
+	var out []domain.CollectionAccount
+	for rows.Next() {
+		var ca domain.CollectionAccount
+		if err := rows.Scan(
+			&ca.ID, &ca.UserID, &ca.Provider, &ca.AccountNumber, &ca.BankName, &ca.BankCode,
+			&ca.AccountName, &ca.ProviderReference, &ca.Status, &ca.CreatedAt, &ca.UpdatedAt,
+		); err != nil {
+			return nil, mapPGError(err)
+		}
+		out = append(out, ca)
+	}
+	return out, mapPGError(rows.Err())
+}
+
+func (t *postgresTx) GetIncomingPaymentByProviderRef(ctx context.Context, provider, providerRef string) (domain.IncomingPayment, error) {
+	var p domain.IncomingPayment
+	var amt, alloc int64
+	err := t.tx.QueryRow(ctx, `
+		SELECT id, user_id, collection_account_id, provider, provider_reference,
+		       amount_kobo, allocated_kobo, currency, status, confirmed_at, created_at
+		FROM incoming_payments
+		WHERE provider = $1 AND provider_reference = $2
+		FOR UPDATE
+	`, provider, providerRef).Scan(
+		&p.ID, &p.UserID, &p.CollectionAccountID, &p.Provider, &p.ProviderReference,
+		&amt, &alloc, &p.Currency, &p.Status, &p.ConfirmedAt, &p.CreatedAt,
+	)
+	if err != nil {
+		return domain.IncomingPayment{}, mapPGError(err)
+	}
+	p.AmountKobo = domain.Kobo(amt)
+	p.AllocatedKobo = domain.Kobo(alloc)
+	return p, nil
+}
+
+func (t *postgresTx) ConfirmPendingIncomingPayment(ctx context.Context, paymentID string, confirmedAt time.Time, rawPayload []byte) error {
+	if len(rawPayload) == 0 {
+		rawPayload = []byte("{}")
+	}
+	tag, err := t.tx.Exec(ctx, `
+		UPDATE incoming_payments
+		SET status = 'confirmed', confirmed_at = $1, raw_payload = $2::jsonb
+		WHERE id = $3 AND status = 'pending'
+	`, confirmedAt, string(rawPayload), paymentID)
+	if err != nil {
+		return mapPGError(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (t *postgresTx) GetTransferByProviderRef(ctx context.Context, provider, providerRef string) (domain.Transfer, error) {
+	var tr domain.Transfer
+	var splitRuleID, pRef sql.NullString
+	var status string
+	var amountKobo, feeKobo int64
+	err := t.tx.QueryRow(ctx, `
+		SELECT id, user_id, pay_cycle_id, beneficiary_id, split_rule_id, amount_kobo,
+		       idempotency_key, provider, provider_reference, fee_kobo, attempt_count, next_retry_at,
+		       status, failure_reason, initiated_at, completed_at, created_at, updated_at
+		FROM transfers
+		WHERE provider = $1 AND provider_reference = $2
+		FOR UPDATE
+	`, provider, providerRef).Scan(
+		&tr.ID, &tr.UserID, &tr.PayCycleID, &tr.BeneficiaryID, &splitRuleID, &amountKobo,
+		&tr.IdempotencyKey, &tr.Provider, &pRef, &feeKobo, &tr.AttemptCount, &tr.NextRetryAt,
+		&status, &tr.FailureReason, &tr.InitiatedAt, &tr.CompletedAt, &tr.CreatedAt, &tr.UpdatedAt,
+	)
+	if err != nil {
+		return domain.Transfer{}, mapPGError(err)
+	}
+	tr.SplitRuleID = splitRuleID.String
+	tr.ProviderReference = pRef.String
+	tr.Status = domain.TransferStatus(status)
+	tr.AmountKobo = domain.Kobo(amountKobo)
+	tr.FeeKobo = domain.Kobo(feeKobo)
+	return tr, nil
+}
+
+func (t *postgresTx) ClaimPendingTransfers(ctx context.Context, limit int) ([]domain.Transfer, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	rows, err := t.tx.Query(ctx, `
+		SELECT id, user_id, pay_cycle_id, beneficiary_id, split_rule_id, amount_kobo,
+		       idempotency_key, provider, provider_reference, fee_kobo, attempt_count, next_retry_at,
+		       status, failure_reason, initiated_at, completed_at, created_at, updated_at
+		FROM transfers
+		WHERE status = 'pending' AND (next_retry_at IS NULL OR next_retry_at <= NOW())
+		ORDER BY created_at ASC, id ASC
+		LIMIT $1
+		FOR UPDATE SKIP LOCKED
+	`, limit)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	defer rows.Close()
+	return scanTransfersRows(rows)
+}
+
+func (t *postgresTx) ListProcessingTransfers(ctx context.Context, limit int) ([]domain.Transfer, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := t.tx.Query(ctx, `
+		SELECT id, user_id, pay_cycle_id, beneficiary_id, split_rule_id, amount_kobo,
+		       idempotency_key, provider, provider_reference, fee_kobo, attempt_count, next_retry_at,
+		       status, failure_reason, initiated_at, completed_at, created_at, updated_at
+		FROM transfers
+		WHERE status = 'processing'
+		ORDER BY updated_at ASC, id ASC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	defer rows.Close()
+	return scanTransfersRows(rows)
+}
+
+func scanTransfersRows(rows interface {
+	Next() bool
+	Scan(dest ...any) error
+	Err() error
+}) ([]domain.Transfer, error) {
+	var out []domain.Transfer
+	for rows.Next() {
+		var tr domain.Transfer
+		var splitRuleID, pRef sql.NullString
+		var status string
+		var amountKobo, feeKobo int64
+		if err := rows.Scan(
+			&tr.ID, &tr.UserID, &tr.PayCycleID, &tr.BeneficiaryID, &splitRuleID, &amountKobo,
+			&tr.IdempotencyKey, &tr.Provider, &pRef, &feeKobo, &tr.AttemptCount, &tr.NextRetryAt,
+			&status, &tr.FailureReason, &tr.InitiatedAt, &tr.CompletedAt, &tr.CreatedAt, &tr.UpdatedAt,
+		); err != nil {
+			return nil, mapPGError(err)
+		}
+		tr.SplitRuleID = splitRuleID.String
+		tr.ProviderReference = pRef.String
+		tr.Status = domain.TransferStatus(status)
+		tr.AmountKobo = domain.Kobo(amountKobo)
+		tr.FeeKobo = domain.Kobo(feeKobo)
+		out = append(out, tr)
+	}
+	return out, mapPGError(rows.Err())
+}
+
+func (t *postgresTx) CreateTransferAttempt(ctx context.Context, attempt domain.TransferAttempt) error {
+	id := attempt.ID
+	if id == "" {
+		id = NewUUID()
+	}
+	_, err := t.tx.Exec(ctx, `
+		INSERT INTO transfer_attempts (
+			id, transfer_id, user_id, attempt_number, status, provider_reference, fee_kobo, error_code, error_message
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+	`, id, attempt.TransferID, attempt.UserID, attempt.AttemptNumber, attempt.Status,
+		attempt.ProviderReference, int64(attempt.FeeKobo), attempt.ErrorCode, attempt.ErrorMessage)
+	return mapPGError(err)
+}
+
+func (t *postgresTx) InsertWebhookEvent(ctx context.Context, ev domain.WebhookEvent) (bool, error) {
+	id := ev.ID
+	if id == "" {
+		id = NewUUID()
+	}
+	payload := ev.Payload
+	if len(payload) == 0 {
+		payload = []byte("{}")
+	}
+	status := ev.Status
+	if status == "" {
+		status = "received"
+	}
+	tag, err := t.tx.Exec(ctx, `
+		INSERT INTO webhook_events (id, provider, event_id, event_type, signature_valid, payload, status)
+		VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
+		ON CONFLICT (provider, event_id) DO NOTHING
+	`, id, ev.Provider, ev.EventID, ev.EventType, ev.SignatureValid, string(payload), status)
+	if err != nil {
+		return false, mapPGError(err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func (t *postgresTx) UpdateWebhookEventStatus(ctx context.Context, provider, eventID, status, errMsg string) error {
+	tag, err := t.tx.Exec(ctx, `
+		UPDATE webhook_events
+		SET status = $1, error_message = $2, processed_at = NOW()
+		WHERE provider = $3 AND event_id = $4
+	`, status, errMsg, provider, eventID)
+	if err != nil {
+		return mapPGError(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (t *postgresTx) ListUnprocessedWebhookEvents(ctx context.Context, provider string, limit int) ([]domain.WebhookEvent, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := t.tx.Query(ctx, `
+		SELECT id, provider, event_id, event_type, signature_valid, payload, status, error_message, processed_at, created_at
+		FROM webhook_events
+		WHERE provider = $1 AND status = 'received'
+		ORDER BY created_at ASC, id ASC
+		LIMIT $2
+		FOR UPDATE SKIP LOCKED
+	`, provider, limit)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	defer rows.Close()
+
+	var out []domain.WebhookEvent
+	for rows.Next() {
+		var ev domain.WebhookEvent
+		if err := rows.Scan(
+			&ev.ID, &ev.Provider, &ev.EventID, &ev.EventType, &ev.SignatureValid,
+			&ev.Payload, &ev.Status, &ev.ErrorMessage, &ev.ProcessedAt, &ev.CreatedAt,
+		); err != nil {
+			return nil, mapPGError(err)
+		}
+		out = append(out, ev)
+	}
+	return out, mapPGError(rows.Err())
+}
+
+func (t *postgresTx) RecordSweepRun(ctx context.Context, run domain.SweepRun) error {
+	id := run.ID
+	if id == "" {
+		id = NewUUID()
+	}
+	_, err := t.tx.Exec(ctx, `
+		INSERT INTO sweep_runs (
+			id, status, events_processed, transfers_submitted, transfers_polled,
+			credits_polled, mismatch_count, error_message, started_at, completed_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+	`, id, run.Status, run.EventsProcessed, run.TransfersSubmitted, run.TransfersPolled,
+		run.CreditsPolled, run.MismatchCount, run.ErrorMessage, run.StartedAt, run.CompletedAt)
+	return mapPGError(err)
+}
+
+func (t *postgresTx) GetLastSuccessfulSweepAt(ctx context.Context) (*time.Time, error) {
+	var ts sql.NullTime
+	err := t.tx.QueryRow(ctx, `
+		SELECT MAX(completed_at)
+		FROM sweep_runs
+		WHERE status = 'succeeded'
+	`).Scan(&ts)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	if !ts.Valid {
+		return nil, nil
+	}
+	v := ts.Time
+	return &v, nil
+}

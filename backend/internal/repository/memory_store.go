@@ -30,6 +30,9 @@ type memoryState struct {
 	ledgerTxs          map[string]domain.LedgerTransaction
 	idempotencyRecords map[string]domain.IdempotencyRecord
 	transfers          map[string]domain.Transfer
+	transferAttempts   []domain.TransferAttempt
+	webhookEvents      map[string]domain.WebhookEvent
+	sweepRuns          []domain.SweepRun
 	notifications      []domain.Notification
 	notifPrefs         map[string]domain.NotificationPreferences
 	auditLogs          []domain.AuditLog
@@ -54,6 +57,7 @@ func newMemoryState() memoryState {
 		ledgerTxs:          make(map[string]domain.LedgerTransaction),
 		idempotencyRecords: make(map[string]domain.IdempotencyRecord),
 		transfers:          make(map[string]domain.Transfer),
+		webhookEvents:      make(map[string]domain.WebhookEvent),
 		notifPrefs:         make(map[string]domain.NotificationPreferences),
 	}
 }
@@ -101,6 +105,13 @@ func (s memoryState) clone() memoryState {
 		v.ResponseBody = bodyCopy
 		c.idempotencyRecords[k] = v
 	}
+	for k, v := range s.webhookEvents {
+		pCopy := append([]byte(nil), v.Payload...)
+		v.Payload = pCopy
+		c.webhookEvents[k] = v
+	}
+	c.transferAttempts = append([]domain.TransferAttempt(nil), s.transferAttempts...)
+	c.sweepRuns = append([]domain.SweepRun(nil), s.sweepRuns...)
 	c.payCyclePayments = append([]domain.PayCyclePayment(nil), s.payCyclePayments...)
 	c.cycleAllocations = append([]domain.PayCycleAllocation(nil), s.cycleAllocations...)
 	c.notifications = append([]domain.Notification(nil), s.notifications...)

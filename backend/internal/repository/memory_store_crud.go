@@ -737,3 +737,193 @@ func (t *memoryTx) ReconcileLedger(_ context.Context) (domain.ReconciliationRepo
 	report.MismatchCount = len(report.Findings)
 	return report, nil
 }
+
+func (t *memoryTx) UpsertCollectionAccount(_ context.Context, ca domain.CollectionAccount) (domain.CollectionAccount, error) {
+	now := time.Now().UTC()
+	for id, existing := range t.state.collectionAccounts {
+		if existing.UserID == ca.UserID && existing.Provider == ca.Provider {
+			existing.AccountNumber = ca.AccountNumber
+			existing.BankName = ca.BankName
+			existing.BankCode = ca.BankCode
+			existing.AccountName = ca.AccountName
+			existing.ProviderReference = ca.ProviderReference
+			existing.Status = ca.Status
+			existing.UpdatedAt = now
+			t.state.collectionAccounts[id] = existing
+			return existing, nil
+		}
+	}
+	if ca.ID == "" {
+		ca.ID = newID("ca")
+	}
+	ca.CreatedAt = now
+	ca.UpdatedAt = now
+	t.state.collectionAccounts[ca.ID] = ca
+	return ca, nil
+}
+
+func (t *memoryTx) GetCollectionAccountByProviderRef(_ context.Context, provider, providerRef string) (domain.CollectionAccount, error) {
+	for _, ca := range t.state.collectionAccounts {
+		if ca.Provider == provider && ca.ProviderReference == providerRef {
+			return ca, nil
+		}
+	}
+	return domain.CollectionAccount{}, domain.ErrNotFound
+}
+
+func (t *memoryTx) ListActiveCollectionAccounts(_ context.Context, provider string, limit, offset int) ([]domain.CollectionAccount, error) {
+	var out []domain.CollectionAccount
+	for _, ca := range t.state.collectionAccounts {
+		if ca.Provider == provider && ca.Status == "active" {
+			out = append(out, ca)
+		}
+	}
+	if offset >= len(out) {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	end := offset + limit
+	if end > len(out) {
+		end = len(out)
+	}
+	return out[offset:end], nil
+}
+
+func (t *memoryTx) GetIncomingPaymentByProviderRef(_ context.Context, provider, providerRef string) (domain.IncomingPayment, error) {
+	for _, p := range t.state.incomingPayments {
+		if p.Provider == provider && p.ProviderReference == providerRef {
+			return p, nil
+		}
+	}
+	return domain.IncomingPayment{}, domain.ErrNotFound
+}
+
+func (t *memoryTx) ConfirmPendingIncomingPayment(_ context.Context, paymentID string, confirmedAt time.Time, _ []byte) error {
+	p, ok := t.state.incomingPayments[paymentID]
+	if !ok {
+		return domain.ErrNotFound
+	}
+	p.Status = "confirmed"
+	p.ConfirmedAt = &confirmedAt
+	t.state.incomingPayments[paymentID] = p
+	return nil
+}
+
+func (t *memoryTx) GetTransferByProviderRef(_ context.Context, provider, providerRef string) (domain.Transfer, error) {
+	for _, tr := range t.state.transfers {
+		if tr.Provider == provider && tr.ProviderReference == providerRef {
+			return tr, nil
+		}
+	}
+	return domain.Transfer{}, domain.ErrNotFound
+}
+
+func (t *memoryTx) ClaimPendingTransfers(_ context.Context, limit int) ([]domain.Transfer, error) {
+	now := time.Now().UTC()
+	var out []domain.Transfer
+	for _, tr := range t.state.transfers {
+		if tr.Status != domain.TransferPending {
+			continue
+		}
+		if tr.NextRetryAt != nil && tr.NextRetryAt.After(now) {
+			continue
+		}
+		out = append(out, tr)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (t *memoryTx) ListProcessingTransfers(_ context.Context, limit int) ([]domain.Transfer, error) {
+	var out []domain.Transfer
+	for _, tr := range t.state.transfers {
+		if tr.Status == domain.TransferProcessing {
+			out = append(out, tr)
+			if limit > 0 && len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (t *memoryTx) CreateTransferAttempt(_ context.Context, attempt domain.TransferAttempt) error {
+	if attempt.ID == "" {
+		attempt.ID = newID("tra")
+	}
+	if attempt.CreatedAt.IsZero() {
+		attempt.CreatedAt = time.Now().UTC()
+	}
+	t.state.transferAttempts = append(t.state.transferAttempts, attempt)
+	return nil
+}
+
+func (t *memoryTx) InsertWebhookEvent(_ context.Context, ev domain.WebhookEvent) (bool, error) {
+	key := ev.Provider + ":" + ev.EventID
+	if _, exists := t.state.webhookEvents[key]; exists {
+		return false, nil
+	}
+	if ev.ID == "" {
+		ev.ID = newID("whe")
+	}
+	if ev.Status == "" {
+		ev.Status = "received"
+	}
+	if ev.CreatedAt.IsZero() {
+		ev.CreatedAt = time.Now().UTC()
+	}
+	t.state.webhookEvents[key] = ev
+	return true, nil
+}
+
+func (t *memoryTx) UpdateWebhookEventStatus(_ context.Context, provider, eventID, status, errMsg string) error {
+	key := provider + ":" + eventID
+	ev, ok := t.state.webhookEvents[key]
+	if !ok {
+		return domain.ErrNotFound
+	}
+	now := time.Now().UTC()
+	ev.Status = status
+	ev.ErrorMessage = errMsg
+	ev.ProcessedAt = &now
+	t.state.webhookEvents[key] = ev
+	return nil
+}
+
+func (t *memoryTx) ListUnprocessedWebhookEvents(_ context.Context, provider string, limit int) ([]domain.WebhookEvent, error) {
+	var out []domain.WebhookEvent
+	for _, ev := range t.state.webhookEvents {
+		if ev.Provider == provider && ev.Status == "received" {
+			out = append(out, ev)
+			if limit > 0 && len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (t *memoryTx) RecordSweepRun(_ context.Context, run domain.SweepRun) error {
+	if run.ID == "" {
+		run.ID = newID("swp")
+	}
+	t.state.sweepRuns = append(t.state.sweepRuns, run)
+	return nil
+}
+
+func (t *memoryTx) GetLastSuccessfulSweepAt(_ context.Context) (*time.Time, error) {
+	var latest *time.Time
+	for _, r := range t.state.sweepRuns {
+		if r.Status == "succeeded" && r.CompletedAt != nil {
+			if latest == nil || r.CompletedAt.After(*latest) {
+				ts := *r.CompletedAt
+				latest = &ts
+			}
+		}
+	}
+	return latest, nil
+}
