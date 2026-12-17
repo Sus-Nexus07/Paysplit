@@ -17,10 +17,11 @@ type DBPinger interface {
 
 // RouterDeps holds optional dependencies for constructing the HTTP router.
 type RouterDeps struct {
-	APIService  *service.APIService
-	PayCycleSvc *service.PayCycleService
-	DBPinger    DBPinger
-	AuthConfig  *AuthConfig
+	APIService   *service.APIService
+	PayCycleSvc  *service.PayCycleService
+	Orchestrator *service.PaymentOrchestrator
+	DBPinger     DBPinger
+	AuthConfig   *AuthConfig
 }
 
 func NewRouter(cfg config.Config, logger *slog.Logger, payCycleSvc *service.PayCycleService) http.Handler {
@@ -73,7 +74,14 @@ func NewRouterWithDeps(cfg config.Config, logger *slog.Logger, deps RouterDeps) 
 	userLimiter := NewRateLimiter(cfg.RateLimitPerUserPerMin, time.Minute)
 
 	if deps.APIService != nil {
-		h := &apiHandlers{svc: deps.APIService, logger: logger}
+		h := &apiHandlers{
+			svc:                    deps.APIService,
+			orchestrator:           deps.Orchestrator,
+			webhookSecret:          cfg.HePaidWebhookSecret,
+			sweepSecret:            cfg.SweepSecret,
+			pollingIntervalSeconds: cfg.PollingIntervalSeconds,
+			logger:                 logger,
+		}
 		protect := func(handler http.HandlerFunc) http.Handler {
 			return authMW(h.ensureProfile(handler))
 		}
@@ -87,6 +95,9 @@ func NewRouterWithDeps(cfg config.Config, logger *slog.Logger, deps RouterDeps) 
 		// Customer routes
 		mux.Handle("GET /api/v1/me", protect(h.getMe))
 		mux.Handle("PATCH /api/v1/me/profile", protect(h.patchMyProfile))
+		mux.Handle("GET /api/v1/me/salary-account", protect(h.getMySalaryAccount))
+		mux.Handle("POST /api/v1/salary-account/provision", protectSensitive(h.provisionSalaryAccount))
+		mux.Handle("GET /api/v1/banks", protect(h.listBanks))
 		mux.Handle("GET /api/v1/dashboard", protect(h.getDashboard))
 
 		mux.Handle("POST /api/v1/wallets", protect(h.createWallet))
@@ -137,6 +148,12 @@ func NewRouterWithDeps(cfg config.Config, logger *slog.Logger, deps RouterDeps) 
 		if cfg.AppEnv == "development" {
 			mux.Handle("POST /dev/simulate-payin", protectSensitive(h.devSimulatePayIn))
 		}
+
+		// Public provider webhook (returns 404 when HEPAID_WEBHOOK_SECRET is unset)
+		mux.HandleFunc("POST /webhooks/hepaid", h.handleHePaidWebhook)
+
+		// Internal sweeper job endpoint (protected by X-Sweep-Secret; returns 404 when unset)
+		mux.HandleFunc("POST /internal/jobs/sweep", h.handleSweepJob)
 	}
 
 	// Wrap mux so unknown routes return clean JSON 404 instead of Go's default plain-text response.

@@ -13,6 +13,7 @@ import (
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/config"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/domain"
 	httpapi "github.com/Sus-Nexus07/Paysplit/backend/internal/http"
+	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider/hepaid"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/repository"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/service"
 )
@@ -60,12 +61,47 @@ func main() {
 		UnverifiedSingleTxLimitKobo: domain.Kobo(cfg.UnverifiedSingleTxLimitKobo),
 	}
 	payCycleSvc := service.NewPayCycleServiceWithLimits(store, limits)
-	apiSvc := service.NewAPIService(store, payCycleSvc, nil, limits, cfg.AppEnv)
+	var accountLookup service.AccountLookupPort
+	var orchestrator *service.PaymentOrchestrator
+
+	if cfg.HePaidBaseURL != "" && cfg.HePaidSecretKey != "" {
+		hpClient, err := hepaid.NewClient(hepaid.Config{
+			BaseURL:       cfg.HePaidBaseURL,
+			SecretKey:     cfg.HePaidSecretKey,
+			WebhookSecret: cfg.HePaidWebhookSecret,
+		})
+		if err != nil {
+			logger.Error("failed to initialize HePaid client", "error", err)
+			os.Exit(1)
+		}
+		adapter := hepaid.NewServiceAdapter(hpClient)
+		accountLookup = adapter
+		orchestrator = service.NewPaymentOrchestrator(service.PaymentOrchestratorDeps{
+			Store:         store,
+			PayCycleSvc:   payCycleSvc,
+			Limits:        limits,
+			ProviderName:  "hepaid",
+			Provisioner:   adapter,
+			CreditPoller:  adapter,
+			TransferExec:  adapter,
+			AccountLookup: adapter,
+			BankDir:       adapter,
+			WebhookParser: hepaid.ParseServiceWebhookEvent,
+		})
+		if cfg.HePaidWebhookSecret == "" {
+			logger.Warn("HEPAID_WEBHOOK_SECRET is not set; webhooks are disabled (404) and polling fallback is in use")
+		}
+	} else {
+		logger.Warn("HEPAID_BASE_URL or HEPAID_SECRET_KEY is not set; provider-backed endpoints will return 503")
+	}
+
+	apiSvc := service.NewAPIService(store, payCycleSvc, accountLookup, limits, cfg.AppEnv)
 
 	router := httpapi.NewRouterWithDeps(cfg, logger, httpapi.RouterDeps{
-		APIService:  apiSvc,
-		PayCycleSvc: payCycleSvc,
-		DBPinger:    pinger,
+		APIService:   apiSvc,
+		PayCycleSvc:  payCycleSvc,
+		Orchestrator: orchestrator,
+		DBPinger:     pinger,
 	})
 
 	// Explicit http.Server timeouts and header limits to mitigate slowloris and unbounded header attacks.

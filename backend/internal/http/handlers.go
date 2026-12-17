@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -13,13 +14,18 @@ import (
 	"time"
 
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/domain"
+	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider/hepaid"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/repository"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/service"
 )
 
 type apiHandlers struct {
-	svc    *service.APIService
-	logger *slog.Logger
+	svc                    *service.APIService
+	orchestrator           *service.PaymentOrchestrator
+	webhookSecret          string
+	sweepSecret            string
+	pollingIntervalSeconds int
+	logger                 *slog.Logger
 }
 
 // ensureProfile ensures the authenticated JWT subject has a profile row (get-or-create).
@@ -696,7 +702,113 @@ func (h *apiHandlers) adminReconcileLedger(w http.ResponseWriter, r *http.Reques
 		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
 		return
 	}
+	report.PollingIntervalSeconds = h.pollingIntervalSeconds
 	WriteJSON(w, http.StatusOK, report)
+}
+
+func (h *apiHandlers) provisionSalaryAccount(w http.ResponseWriter, r *http.Request) {
+	if h.orchestrator == nil {
+		WriteError(w, http.StatusServiceUnavailable, "PROVIDER_NOT_CONFIGURED", "Provider not configured")
+		return
+	}
+	u, _ := UserFromContext(r.Context())
+	var req struct {
+		IdentityType   string `json:"identity_type"`
+		IdentityNumber string `json:"identity_number"`
+	}
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "Invalid request payload")
+		return
+	}
+	ca, err := h.orchestrator.ProvisionSalaryAccount(r.Context(), u.UserID, req.IdentityType, req.IdentityNumber)
+	if err != nil {
+		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, ca)
+}
+
+func (h *apiHandlers) getMySalaryAccount(w http.ResponseWriter, r *http.Request) {
+	if h.orchestrator == nil {
+		WriteError(w, http.StatusServiceUnavailable, "PROVIDER_NOT_CONFIGURED", "Provider not configured")
+		return
+	}
+	u, _ := UserFromContext(r.Context())
+	ca, err := h.orchestrator.GetMySalaryAccount(r.Context(), u.UserID)
+	if err != nil {
+		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, ca)
+}
+
+func (h *apiHandlers) listBanks(w http.ResponseWriter, r *http.Request) {
+	if h.orchestrator == nil {
+		WriteError(w, http.StatusServiceUnavailable, "PROVIDER_NOT_CONFIGURED", "Provider not configured")
+		return
+	}
+	currency := strings.TrimSpace(r.URL.Query().Get("currency"))
+	if currency == "" {
+		currency = "NGN"
+	}
+	banks, err := h.orchestrator.ListBanks(r.Context(), currency)
+	if err != nil {
+		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"banks": banks})
+}
+
+func (h *apiHandlers) handleHePaidWebhook(w http.ResponseWriter, r *http.Request) {
+	if strings.TrimSpace(h.webhookSecret) == "" || h.orchestrator == nil {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "Endpoint not found")
+		return
+	}
+	rawBody, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBodyBytes))
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	sigHeader := r.Header.Get("HePaid-Signature")
+	if err := hepaid.VerifyWebhookSignature(rawBody, sigHeader, h.webhookSecret, hepaid.DefaultWebhookTolerance); err != nil {
+		// Reject invalid or stale signatures with 400 and no body detail.
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	parsed, err := hepaid.ParseServiceWebhookEvent(rawBody)
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if _, err := h.orchestrator.IngestAndProcessWebhookEvent(
+		r.Context(), "hepaid", parsed.EventID, parsed.EventType, true, rawBody, parsed,
+	); err != nil && h.logger != nil {
+		// Event is already persisted in webhook_events for sweeper retry; return 200 fast.
+		h.logger.Warn("webhook_processing_deferred_to_sweeper", "event_id", parsed.EventID, "event_type", parsed.EventType, "error", err)
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+func (h *apiHandlers) handleSweepJob(w http.ResponseWriter, r *http.Request) {
+	if strings.TrimSpace(h.sweepSecret) == "" {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "Endpoint not found")
+		return
+	}
+	if h.orchestrator == nil {
+		WriteError(w, http.StatusServiceUnavailable, "PROVIDER_NOT_CONFIGURED", "Provider not configured")
+		return
+	}
+	provided := strings.TrimSpace(r.Header.Get("X-Sweep-Secret"))
+	if len(provided) != len(h.sweepSecret) || subtle.ConstantTimeCompare([]byte(provided), []byte(h.sweepSecret)) != 1 {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Invalid sweep secret")
+		return
+	}
+	res, err := h.orchestrator.RunSweep(r.Context())
+	if err != nil {
+		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, res)
 }
 
 func (h *apiHandlers) devSimulatePayIn(w http.ResponseWriter, r *http.Request) {

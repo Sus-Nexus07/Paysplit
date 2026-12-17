@@ -118,6 +118,12 @@ func WriteDomainErrorCtx(ctx context.Context, w http.ResponseWriter, logger *slo
 		WriteError(w, http.StatusConflict, "CONFLICT", "Resource conflict")
 	case errors.Is(err, domain.ErrInsufficientFunds):
 		WriteError(w, http.StatusUnprocessableEntity, "INSUFFICIENT_FUNDS", "Insufficient funds for this operation")
+	case errors.Is(err, domain.ErrIdentityRequired):
+		WriteError(w, http.StatusUnprocessableEntity, "IDENTITY_REQUIRED", "A valid 11-digit BVN or NIN is required to provision your salary account")
+	case errors.Is(err, domain.ErrGatewayRefused):
+		WriteError(w, http.StatusUnprocessableEntity, "GATEWAY_REFUSED", "The banking partner could not verify your identity details; please check your BVN/NIN and try again")
+	case errors.Is(err, domain.ErrInvalidRecipient):
+		WriteError(w, http.StatusUnprocessableEntity, "INVALID_RECIPIENT", "No bank account matches that bank code and account number")
 	case errors.Is(err, domain.ErrProviderNotConfigured):
 		WriteError(w, http.StatusServiceUnavailable, "PROVIDER_NOT_CONFIGURED", "Provider not configured")
 	case errors.Is(err, domain.ErrProviderUnavailable):
