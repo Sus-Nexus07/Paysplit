@@ -63,7 +63,6 @@ func NewRouterWithDeps(cfg config.Config, logger *slog.Logger, deps RouterDeps) 
 	})
 
 	authCfg := AuthConfig{
-		JWTSecret:   cfg.SupabaseJWTSecret,
 		SupabaseURL: cfg.SupabaseURL,
 	}
 	if deps.AuthConfig != nil {

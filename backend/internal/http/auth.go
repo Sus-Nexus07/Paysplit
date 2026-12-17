@@ -2,11 +2,8 @@ package httpapi
 
 import (
 	"context"
-	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
-	"crypto/hmac"
-	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -24,6 +21,16 @@ type contextKey string
 
 const userContextKey contextKey = "authenticated_user"
 
+const (
+	jwtClockLeeway         = 30 * time.Second
+	jwksCacheTTL           = 10 * time.Minute
+	jwksMinRefreshInterval = 15 * time.Second
+)
+
+var (
+	errJWKSUnavailable = errors.New("jwks unavailable")
+)
+
 // AuthenticatedUser represents the verified Supabase Auth user extracted from the JWT.
 type AuthenticatedUser struct {
 	UserID string
@@ -31,12 +38,41 @@ type AuthenticatedUser struct {
 	Role   string
 }
 
+type audienceClaim []string
+
+func (a *audienceClaim) UnmarshalJSON(data []byte) error {
+	var single string
+	if err := json.Unmarshal(data, &single); err == nil {
+		if single != "" {
+			*a = []string{single}
+		}
+		return nil
+	}
+	var multi []string
+	if err := json.Unmarshal(data, &multi); err == nil {
+		*a = multi
+		return nil
+	}
+	return errors.New("invalid aud claim")
+}
+
+func (a audienceClaim) contains(target string) bool {
+	for _, v := range a {
+		if v == target {
+			return true
+		}
+	}
+	return false
+}
+
 type supabaseClaims struct {
-	Sub   string `json:"sub"`
-	Email string `json:"email"`
-	Role  string `json:"role"`
-	Exp   int64  `json:"exp"`
-	Iss   string `json:"iss"`
+	Sub   string        `json:"sub"`
+	Email string        `json:"email"`
+	Role  string        `json:"role"`
+	Exp   int64         `json:"exp"`
+	Nbf   int64         `json:"nbf"`
+	Iss   string        `json:"iss"`
+	Aud   audienceClaim `json:"aud"`
 }
 
 type jwtHeader struct {
@@ -45,7 +81,7 @@ type jwtHeader struct {
 	Kid string `json:"kid"`
 }
 
-// JWK represents a minimal JSON Web Key for ES256 (EC) or RS256 (RSA) verification.
+// JWK represents a minimal JSON Web Key for ES256 (EC P-256) verification.
 type JWK struct {
 	Kty string `json:"kty"`
 	Kid string `json:"kid"`
@@ -54,13 +90,10 @@ type JWK struct {
 	Crv string `json:"crv"`
 	X   string `json:"x"`
 	Y   string `json:"y"`
-	N   string `json:"n"`
-	E   string `json:"e"`
 }
 
-// AuthConfig configures Supabase JWT verification across HS256, ES256, and RS256.
+// AuthConfig configures Supabase ES256 JWKS verification.
 type AuthConfig struct {
-	JWTSecret      string
 	SupabaseURL    string
 	ExpectedIssuer string
 	JWKSFetcher    func(ctx context.Context) ([]JWK, error)
@@ -77,14 +110,14 @@ func ContextWithUser(ctx context.Context, user AuthenticatedUser) context.Contex
 	return context.WithValue(ctx, userContextKey, user)
 }
 
-// RequireAuth verifies the Supabase Bearer JWT using the token's signing algorithm
-// (HS256 via JWTSecret, or ES256/RS256 via Supabase JWKS) and attaches AuthenticatedUser.
+// RequireAuth verifies the Supabase Bearer JWT using ES256 against Supabase's JWKS
+// endpoint and attaches AuthenticatedUser to the request context.
 func RequireAuth(cfg AuthConfig, logger *slog.Logger) func(http.Handler) http.Handler {
 	cache := newJWKSCache(cfg.SupabaseURL, cfg.JWKSFetcher)
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.TrimSpace(cfg.JWTSecret) == "" && strings.TrimSpace(cfg.SupabaseURL) == "" && cfg.JWKSFetcher == nil {
+			if strings.TrimSpace(cfg.SupabaseURL) == "" && cfg.JWKSFetcher == nil {
 				if logger != nil {
 					logger.Error("Supabase auth verification is not configured")
 				}
@@ -101,6 +134,10 @@ func RequireAuth(cfg AuthConfig, logger *slog.Logger) func(http.Handler) http.Ha
 			token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
 			user, err := verifySupabaseJWT(r.Context(), token, cfg, cache, time.Now().UTC())
 			if err != nil {
+				if errors.Is(err, errJWKSUnavailable) {
+					WriteError(w, http.StatusServiceUnavailable, "AUTH_UNAVAILABLE", "Authentication keys temporarily unavailable")
+					return
+				}
 				WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Invalid or expired authentication token")
 				return
 			}
@@ -126,55 +163,36 @@ func verifySupabaseJWT(ctx context.Context, token string, cfg AuthConfig, cache 
 		return AuthenticatedUser{}, errors.New("invalid jwt header")
 	}
 
+	// Pin allowed algorithm strictly to ES256 and require kid.
+	if header.Alg != "ES256" {
+		return AuthenticatedUser{}, fmt.Errorf("unsupported jwt algorithm: %s", header.Alg)
+	}
+	if strings.TrimSpace(header.Kid) == "" {
+		return AuthenticatedUser{}, errors.New("missing jwt kid")
+	}
+
 	signingInput := parts[0] + "." + parts[1]
 	providedSig, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
 		return AuthenticatedUser{}, errors.New("invalid jwt signature encoding")
 	}
+	if len(providedSig) != 64 {
+		return AuthenticatedUser{}, errors.New("invalid es256 signature length")
+	}
 
-	switch header.Alg {
-	case "HS256":
-		if strings.TrimSpace(cfg.JWTSecret) == "" {
-			return AuthenticatedUser{}, errors.New("hs256 jwt secret not configured")
-		}
-		mac := hmac.New(sha256.New, []byte(cfg.JWTSecret))
-		mac.Write([]byte(signingInput))
-		if !hmac.Equal(mac.Sum(nil), providedSig) {
-			return AuthenticatedUser{}, errors.New("invalid hs256 signature")
-		}
-	case "ES256":
-		key, err := cache.getKey(ctx, header.Kid, "EC")
-		if err != nil {
-			return AuthenticatedUser{}, err
-		}
-		pub, err := parseECDSAPublicKey(key)
-		if err != nil {
-			return AuthenticatedUser{}, err
-		}
-		if len(providedSig) != 64 {
-			return AuthenticatedUser{}, errors.New("invalid es256 signature length")
-		}
-		sum := sha256.Sum256([]byte(signingInput))
-		rInt := new(big.Int).SetBytes(providedSig[:32])
-		sInt := new(big.Int).SetBytes(providedSig[32:])
-		if !ecdsa.Verify(pub, sum[:], rInt, sInt) {
-			return AuthenticatedUser{}, errors.New("invalid es256 signature")
-		}
-	case "RS256":
-		key, err := cache.getKey(ctx, header.Kid, "RSA")
-		if err != nil {
-			return AuthenticatedUser{}, err
-		}
-		pub, err := parseRSAPublicKey(key)
-		if err != nil {
-			return AuthenticatedUser{}, err
-		}
-		sum := sha256.Sum256([]byte(signingInput))
-		if err := rsa.VerifyPKCS1v15(pub, crypto.SHA256, sum[:], providedSig); err != nil {
-			return AuthenticatedUser{}, errors.New("invalid rs256 signature")
-		}
-	default:
-		return AuthenticatedUser{}, fmt.Errorf("unsupported jwt algorithm: %s", header.Alg)
+	key, err := cache.getKey(ctx, header.Kid, "EC")
+	if err != nil {
+		return AuthenticatedUser{}, err
+	}
+	pub, err := parseECDSAPublicKey(key)
+	if err != nil {
+		return AuthenticatedUser{}, err
+	}
+	sum := sha256.Sum256([]byte(signingInput))
+	rInt := new(big.Int).SetBytes(providedSig[:32])
+	sInt := new(big.Int).SetBytes(providedSig[32:])
+	if !ecdsa.Verify(pub, sum[:], rInt, sInt) {
+		return AuthenticatedUser{}, errors.New("invalid es256 signature")
 	}
 
 	payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
@@ -186,14 +204,26 @@ func verifySupabaseJWT(ctx context.Context, token string, cfg AuthConfig, cache 
 		return AuthenticatedUser{}, errors.New("invalid jwt claims")
 	}
 
-	if claims.Sub == "" {
-		return AuthenticatedUser{}, errors.New("missing subject claim")
+	if !isValidUUID(claims.Sub) {
+		return AuthenticatedUser{}, errors.New("invalid subject uuid claim")
 	}
-	if claims.Exp == 0 || now.Unix() >= claims.Exp {
+	leeway := int64(jwtClockLeeway.Seconds())
+	if claims.Exp == 0 || now.Unix() > claims.Exp+leeway {
 		return AuthenticatedUser{}, errors.New("token expired")
 	}
-	if cfg.ExpectedIssuer != "" && claims.Iss != cfg.ExpectedIssuer {
+	if claims.Nbf != 0 && now.Unix()+leeway < claims.Nbf {
+		return AuthenticatedUser{}, errors.New("token not yet valid")
+	}
+
+	expectedIss := strings.TrimRight(strings.TrimSpace(cfg.ExpectedIssuer), "/")
+	if expectedIss == "" && strings.TrimSpace(cfg.SupabaseURL) != "" {
+		expectedIss = strings.TrimRight(strings.TrimSpace(cfg.SupabaseURL), "/") + "/auth/v1"
+	}
+	if expectedIss != "" && claims.Iss != expectedIss {
 		return AuthenticatedUser{}, errors.New("invalid token issuer")
+	}
+	if !claims.Aud.contains("authenticated") {
+		return AuthenticatedUser{}, errors.New("invalid token audience")
 	}
 
 	return AuthenticatedUser{
@@ -204,19 +234,22 @@ func verifySupabaseJWT(ctx context.Context, token string, cfg AuthConfig, cache 
 }
 
 type jwksCache struct {
-	mu          sync.RWMutex
-	keys        []JWK
-	fetchedAt   time.Time
-	ttl         time.Duration
-	supabaseURL string
-	fetcher     func(ctx context.Context) ([]JWK, error)
+	mu                 sync.RWMutex
+	keys               []JWK
+	fetchedAt          time.Time
+	lastRefreshAttempt time.Time
+	ttl                time.Duration
+	minRefreshInterval time.Duration
+	supabaseURL        string
+	fetcher            func(ctx context.Context) ([]JWK, error)
 }
 
 func newJWKSCache(supabaseURL string, customFetcher func(ctx context.Context) ([]JWK, error)) *jwksCache {
 	c := &jwksCache{
-		ttl:         10 * time.Minute,
-		supabaseURL: strings.TrimRight(strings.TrimSpace(supabaseURL), "/"),
-		fetcher:     customFetcher,
+		ttl:                jwksCacheTTL,
+		minRefreshInterval: jwksMinRefreshInterval,
+		supabaseURL:        strings.TrimRight(strings.TrimSpace(supabaseURL), "/"),
+		fetcher:            customFetcher,
 	}
 	if c.fetcher == nil && c.supabaseURL != "" {
 		jwksURL := c.supabaseURL + "/auth/v1/.well-known/jwks.json"
@@ -247,22 +280,44 @@ func newJWKSCache(supabaseURL string, customFetcher func(ctx context.Context) ([
 }
 
 func (c *jwksCache) getKey(ctx context.Context, kid, kty string) (JWK, error) {
+	now := time.Now()
 	c.mu.RLock()
-	if time.Since(c.fetchedAt) < c.ttl {
+	cacheValid := !c.fetchedAt.IsZero() && now.Sub(c.fetchedAt) < c.ttl
+	if cacheValid {
 		if k, ok := findJWK(c.keys, kid, kty); ok {
 			c.mu.RUnlock()
 			return k, nil
 		}
 	}
+	recentlyRefreshed := !c.lastRefreshAttempt.IsZero() && now.Sub(c.lastRefreshAttempt) < c.minRefreshInterval
 	c.mu.RUnlock()
 
-	if c.fetcher == nil {
-		return JWK{}, errors.New("jwks fetcher not configured")
+	if cacheValid && recentlyRefreshed {
+		return JWK{}, errors.New("matching jwk not found")
 	}
+	if c.fetcher == nil {
+		return JWK{}, errJWKSUnavailable
+	}
+
+	c.mu.Lock()
+	// Re-check under write lock in case another goroutine just refreshed.
+	now = time.Now()
+	if !c.fetchedAt.IsZero() && now.Sub(c.fetchedAt) < c.ttl {
+		if k, ok := findJWK(c.keys, kid, kty); ok {
+			c.mu.Unlock()
+			return k, nil
+		}
+		if !c.lastRefreshAttempt.IsZero() && now.Sub(c.lastRefreshAttempt) < c.minRefreshInterval {
+			c.mu.Unlock()
+			return JWK{}, errors.New("matching jwk not found")
+		}
+	}
+	c.lastRefreshAttempt = now
+	c.mu.Unlock()
 
 	keys, err := c.fetcher(ctx)
 	if err != nil {
-		return JWK{}, fmt.Errorf("fetch jwks: %w", err)
+		return JWK{}, fmt.Errorf("%w: %v", errJWKSUnavailable, err)
 	}
 
 	c.mu.Lock()
@@ -278,10 +333,7 @@ func (c *jwksCache) getKey(ctx context.Context, kid, kty string) (JWK, error) {
 
 func findJWK(keys []JWK, kid, kty string) (JWK, bool) {
 	for _, k := range keys {
-		if k.Kty != kty {
-			continue
-		}
-		if kid != "" && k.Kid != kid {
+		if k.Kty != kty || k.Kid != kid {
 			continue
 		}
 		return k, true
@@ -310,24 +362,22 @@ func parseECDSAPublicKey(k JWK) (*ecdsa.PublicKey, error) {
 	return &ecdsa.PublicKey{Curve: curve, X: x, Y: y}, nil
 }
 
-func parseRSAPublicKey(k JWK) (*rsa.PublicKey, error) {
-	nb, err := base64.RawURLEncoding.DecodeString(k.N)
-	if err != nil {
-		return nil, err
+func isValidUUID(s string) bool {
+	if len(s) != 36 {
+		return false
 	}
-	eb, err := base64.RawURLEncoding.DecodeString(k.E)
-	if err != nil {
-		return nil, err
+	for i := 0; i < 36; i++ {
+		c := s[i]
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if c != '-' {
+				return false
+			}
+			continue
+		}
+		isHex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+		if !isHex {
+			return false
+		}
 	}
-	e := 0
-	for _, b := range eb {
-		e = e<<8 + int(b)
-	}
-	if e <= 0 {
-		return nil, errors.New("invalid rsa exponent")
-	}
-	return &rsa.PublicKey{
-		N: new(big.Int).SetBytes(nb),
-		E: e,
-	}, nil
+	return true
 }

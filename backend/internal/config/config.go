@@ -22,7 +22,6 @@ type Config struct {
 	SupabaseURL            string
 	SupabaseAnonKey        string
 	SupabaseServiceRoleKey string
-	SupabaseJWTSecret      string
 	DatabaseURL            string
 
 	VerifiedSingleTxLimitKobo   int64
@@ -114,7 +113,6 @@ func Load() (Config, error) {
 		SupabaseURL:                 strings.TrimSpace(os.Getenv("SUPABASE_URL")),
 		SupabaseAnonKey:             strings.TrimSpace(os.Getenv("SUPABASE_ANON_KEY")),
 		SupabaseServiceRoleKey:      strings.TrimSpace(os.Getenv("SUPABASE_SERVICE_ROLE_KEY")),
-		SupabaseJWTSecret:           strings.TrimSpace(os.Getenv("SUPABASE_JWT_SECRET")),
 		DatabaseURL:                 strings.TrimSpace(os.Getenv("DATABASE_URL")),
 		VerifiedSingleTxLimitKobo:   verifiedLimit,
 		UnverifiedSingleTxLimitKobo: unverifiedLimit,
@@ -161,8 +159,8 @@ func (c Config) Validate() error {
 		if c.DatabaseURL == "" {
 			return fmt.Errorf("DATABASE_URL is required in production")
 		}
-		if c.SupabaseJWTSecret == "" && c.SupabaseURL == "" {
-			return fmt.Errorf("SUPABASE_JWT_SECRET or SUPABASE_URL is required in production")
+		if c.SupabaseURL == "" {
+			return fmt.Errorf("SUPABASE_URL is required in production")
 		}
 		if len(c.AllowedOrigins) == 0 {
 			return fmt.Errorf("FRONTEND_ORIGIN or CORS_ALLOWED_ORIGINS is required in production")

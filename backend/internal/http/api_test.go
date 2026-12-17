@@ -3,9 +3,6 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -27,25 +24,9 @@ type stubPinger struct{ err error }
 
 func (s stubPinger) Ping(_ context.Context) error { return s.err }
 
-func makeTestHS256Token(secret, sub, email, role string) string {
-	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
-	claimsBytes, _ := json.Marshal(map[string]any{
-		"sub":   sub,
-		"email": email,
-		"role":  role,
-		"exp":   time.Now().Add(time.Hour).Unix(),
-	})
-	payload := base64.RawURLEncoding.EncodeToString(claimsBytes)
-	signingInput := header + "." + payload
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(signingInput))
-	sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-	return signingInput + "." + sig
-}
-
-func newTestRouterAndStore(t *testing.T, appEnv string, pinger DBPinger) (http.Handler, *repository.MemoryStore, string) {
+func newTestRouterAndStore(t *testing.T, appEnv string, pinger DBPinger) (http.Handler, *repository.MemoryStore, func(sub, email, role string) string) {
 	t.Helper()
-	const jwtSecret = "test-jwt-secret-32-chars-minimum!"
+	authCfg, signToken, _ := newTestES256Fixture(t)
 	store := repository.NewMemoryStore()
 	limits := service.TierLimitsConfig{
 		VerifiedSingleTxLimitKobo:   domain.NairaToKobo(5_000_000),
@@ -60,7 +41,7 @@ func newTestRouterAndStore(t *testing.T, appEnv string, pinger DBPinger) (http.H
 		FrontendOrigin:         "http://localhost:5173",
 		AllowedOrigins:         []string{"http://localhost:5173"},
 		TrustedProxy:           true,
-		SupabaseJWTSecret:      jwtSecret,
+		SupabaseURL:            authCfg.SupabaseURL,
 		RateLimitPerIPPerMin:   200,
 		RateLimitPerUserPerMin: 100,
 	}
@@ -68,8 +49,9 @@ func newTestRouterAndStore(t *testing.T, appEnv string, pinger DBPinger) (http.H
 		APIService:  apiSvc,
 		PayCycleSvc: pcSvc,
 		DBPinger:    pinger,
+		AuthConfig:  &authCfg,
 	})
-	return router, store, jwtSecret
+	return router, store, signToken
 }
 
 func doReq(router http.Handler, method, path, token string, body any, extraHeaders map[string]string) *httptest.ResponseRecorder {
@@ -149,9 +131,11 @@ func TestReadinessEndpoint(t *testing.T) {
 }
 
 func TestAuthz_CrossUserIsolationAndAdminRBAC(t *testing.T) {
-	router, store, secret := newTestRouterAndStore(t, "development", stubPinger{})
-	tokenA := makeTestHS256Token(secret, "usr_a", "a@example.com", "admin") // client claim role=admin must be ignored!
-	tokenB := makeTestHS256Token(secret, "usr_b", "b@example.com", "user")
+	router, store, signToken := newTestRouterAndStore(t, "development", stubPinger{})
+	usrA := "11111111-1111-4111-8111-111111111111"
+	usrB := "22222222-2222-4222-8222-222222222222"
+	tokenA := signToken(usrA, "a@example.com", "admin") // client claim role=admin must be ignored!
+	tokenB := signToken(usrB, "b@example.com", "user")
 
 	// User A creates a wallet.
 	rec := doReq(router, http.MethodPost, "/api/v1/wallets", tokenA, map[string]any{
@@ -182,7 +166,7 @@ func TestAuthz_CrossUserIsolationAndAdminRBAC(t *testing.T) {
 
 	// Promote usr_b to admin in DB; now usr_b can access admin routes and audit log is written.
 	store.SeedProfile(domain.Profile{
-		ID:        "usr_b",
+		ID:        usrB,
 		Email:     "b@example.com",
 		Role:      domain.RoleAdmin,
 		Country:   "NG",
@@ -197,8 +181,9 @@ func TestAuthz_CrossUserIsolationAndAdminRBAC(t *testing.T) {
 }
 
 func TestKYCGate_OneRulePerDestination409_AndProvider503(t *testing.T) {
-	router, store, secret := newTestRouterAndStore(t, "development", stubPinger{})
-	token := makeTestHS256Token(secret, "usr_kyc", "kyc@example.com", "user")
+	router, store, signToken := newTestRouterAndStore(t, "development", stubPinger{})
+	usrKYC := "33333333-3333-4333-8333-333333333333"
+	token := signToken(usrKYC, "kyc@example.com", "user")
 
 	// First /me creates profile with kyc_status=unverified.
 	if rec := doReq(router, http.MethodGet, "/api/v1/me", token, nil, nil); rec.Code != http.StatusOK {
@@ -272,7 +257,7 @@ func TestKYCGate_OneRulePerDestination409_AndProvider503(t *testing.T) {
 
 	// Approve KYC, activate rule, and verify Run Now works concurrently without double-allocating.
 	store.SeedProfile(domain.Profile{
-		ID:        "usr_kyc",
+		ID:        usrKYC,
 		Email:     "kyc@example.com",
 		Role:      domain.RoleUser,
 		Country:   "NG",
@@ -284,14 +269,14 @@ func TestKYCGate_OneRulePerDestination409_AndProvider503(t *testing.T) {
 
 	// Seed confirmed unallocated payment and main wallet balance.
 	now := time.Now().UTC()
-	store.SeedCollectionAccount(domain.CollectionAccount{ID: "ca_1", UserID: "usr_kyc", Status: "active"})
+	store.SeedCollectionAccount(domain.CollectionAccount{ID: "ca_1", UserID: usrKYC, Status: "active"})
 	store.SeedIncomingPayment(domain.IncomingPayment{
-		ID: "inc_runnow", UserID: "usr_kyc", CollectionAccountID: "ca_1",
+		ID: "inc_runnow", UserID: usrKYC, CollectionAccountID: "ca_1",
 		Provider: "hepaid", ProviderReference: "ref_rn_1",
 		AmountKobo: domain.NairaToKobo(100_000), Currency: "NGN", Status: "confirmed", CreatedAt: now,
 	})
 	_ = store.WithTx(context.Background(), func(tx repository.TxStore) error {
-		mw, err := tx.GetOrCreateMainWallet(context.Background(), "usr_kyc")
+		mw, err := tx.GetOrCreateMainWallet(context.Background(), usrKYC)
 		if err != nil {
 			return err
 		}
@@ -325,16 +310,17 @@ func TestKYCGate_OneRulePerDestination409_AndProvider503(t *testing.T) {
 }
 
 func TestDevSimulatePayIn_404InProduction_WorksInDevelopment(t *testing.T) {
-	prodRouter, _, secret := newTestRouterAndStore(t, "production", stubPinger{})
-	prodToken := makeTestHS256Token(secret, "usr_dev", "dev@example.com", "user")
+	prodRouter, _, signProd := newTestRouterAndStore(t, "production", stubPinger{})
+	usrDev := "44444444-4444-4444-8444-444444444444"
+	prodToken := signProd(usrDev, "dev@example.com", "user")
 	if rec := doReq(prodRouter, http.MethodPost, "/dev/simulate-payin", prodToken, map[string]any{"amount_kobo": 100000}, nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for /dev/simulate-payin in production, got %d", rec.Code)
 	}
 
-	devRouter, store, devSecret := newTestRouterAndStore(t, "development", stubPinger{})
-	devToken := makeTestHS256Token(devSecret, "usr_dev", "dev@example.com", "user")
-	store.SeedProfile(domain.Profile{ID: "usr_dev", Email: "dev@example.com", Role: domain.RoleUser, Country: "NG", KYCStatus: domain.KYCApproved})
-	store.SeedCollectionAccount(domain.CollectionAccount{ID: "ca_dev", UserID: "usr_dev", Status: "active"})
+	devRouter, store, signDev := newTestRouterAndStore(t, "development", stubPinger{})
+	devToken := signDev(usrDev, "dev@example.com", "user")
+	store.SeedProfile(domain.Profile{ID: usrDev, Email: "dev@example.com", Role: domain.RoleUser, Country: "NG", KYCStatus: domain.KYCApproved})
+	store.SeedCollectionAccount(domain.CollectionAccount{ID: "ca_dev", UserID: usrDev, Status: "active"})
 
 	rec := doReq(devRouter, http.MethodPost, "/dev/simulate-payin", devToken, map[string]any{"amount_kobo": 500000}, nil)
 	if rec.Code != http.StatusOK {
@@ -343,12 +329,10 @@ func TestDevSimulatePayIn_404InProduction_WorksInDevelopment(t *testing.T) {
 }
 
 func TestRateLimiter_Returns429(t *testing.T) {
-	const jwtSecret = "test-jwt-secret-32-chars-minimum!"
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cfg := config.Config{
 		AppEnv:                 "development",
 		AllowedOrigins:         []string{"http://localhost:5173"},
-		SupabaseJWTSecret:      jwtSecret,
 		RateLimitPerIPPerMin:   2,
 		RateLimitPerUserPerMin: 2,
 	}
@@ -365,14 +349,12 @@ func TestRateLimiter_Returns429(t *testing.T) {
 }
 
 func TestRateLimiter_TrustedProxyCountAndClientIsolation(t *testing.T) {
-	const jwtSecret = "test-jwt-secret-32-chars-minimum!"
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	// 1. Default (TrustedProxyCount=0): spoofed X-Forwarded-For is ignored; RemoteAddr is used.
 	r0 := NewRouterWithDeps(config.Config{
 		AppEnv:               "development",
 		AllowedOrigins:       []string{"http://localhost:5173"},
-		SupabaseJWTSecret:    jwtSecret,
 		RateLimitPerIPPerMin: 2,
 		TrustedProxyCount:    0,
 	}, logger, RouterDeps{})
@@ -409,7 +391,6 @@ func TestRateLimiter_TrustedProxyCountAndClientIsolation(t *testing.T) {
 	r1 := NewRouterWithDeps(config.Config{
 		AppEnv:               "development",
 		AllowedOrigins:       []string{"http://localhost:5173"},
-		SupabaseJWTSecret:    jwtSecret,
 		RateLimitPerIPPerMin: 1,
 		TrustedProxyCount:    1,
 	}, logger, RouterDeps{})
@@ -433,12 +414,13 @@ func TestRateLimiter_TrustedProxyCountAndClientIsolation(t *testing.T) {
 	}
 
 	// 3. Per-user rate limiter isolates different authenticated users.
+	authCfg, signToken, _ := newTestES256Fixture(t)
 	ul := NewRateLimiter(1, time.Minute)
-	h := RequireAuth(AuthConfig{JWTSecret: jwtSecret}, logger)(ul.MiddlewareByUser()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := RequireAuth(authCfg, logger)(ul.MiddlewareByUser()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		WriteJSON(w, http.StatusOK, map[string]string{"ok": "true"})
 	})))
-	tokA := makeTestHS256Token(jwtSecret, "user_rl_a", "a@example.com", "user")
-	tokB := makeTestHS256Token(jwtSecret, "user_rl_b", "b@example.com", "user")
+	tokA := signToken("55555555-5555-4555-8555-555555555555", "a@example.com", "user")
+	tokB := signToken("66666666-6666-4666-8666-666666666666", "b@example.com", "user")
 	if rec := doReq(h, http.MethodGet, "/test", tokA, nil, nil); rec.Code != http.StatusOK {
 		t.Fatalf("user A first req expected 200, got %d", rec.Code)
 	}

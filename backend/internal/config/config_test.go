@@ -15,10 +15,10 @@ func TestConfigLoad_ProductionFailFastAndDebugOff(t *testing.T) {
 
 	t.Setenv("DATABASE_URL", "postgres://user:pass@localhost:5432/paysplit")
 	if _, err := Load(); err == nil {
-		t.Fatal("expected production Load() to fail fast when auth secret/url is missing")
+		t.Fatal("expected production Load() to fail fast when SUPABASE_URL is missing")
 	}
 
-	t.Setenv("SUPABASE_JWT_SECRET", "test-secret")
+	t.Setenv("SUPABASE_URL", "https://example.supabase.co")
 	if _, err := Load(); err == nil {
 		t.Fatal("expected production Load() to fail fast when HEPAID_BASE_URL / HEPAID_SECRET_KEY / SWEEP_SECRET are missing")
 	}

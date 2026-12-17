@@ -19,7 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func newPGTestRouter(t *testing.T, appEnv string) (http.Handler, *pgxpool.Pool, *repository.PostgresStore, string) {
+func newPGTestRouter(t *testing.T, appEnv string) (http.Handler, *pgxpool.Pool, *repository.PostgresStore, func(sub, email, role string) string) {
 	t.Helper()
 	pool := testdb.OpenPool(t)
 	store := repository.NewPostgresStore(pool)
@@ -31,13 +31,13 @@ func newPGTestRouter(t *testing.T, appEnv string) (http.Handler, *pgxpool.Pool, 
 	apiSvc := service.NewAPIService(store, pcSvc, nil, limits, appEnv)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	const jwtSecret = "pg-integration-jwt-secret-32-chars!"
+	authCfg, signToken, _ := newTestES256Fixture(t)
 	cfg := config.Config{
 		AppEnv:                 appEnv,
 		FrontendOrigin:         "http://localhost:5173",
 		AllowedOrigins:         []string{"http://localhost:5173"},
 		TrustedProxy:           true,
-		SupabaseJWTSecret:      jwtSecret,
+		SupabaseURL:            authCfg.SupabaseURL,
 		RateLimitPerIPPerMin:   1000,
 		RateLimitPerUserPerMin: 1000,
 	}
@@ -45,8 +45,9 @@ func newPGTestRouter(t *testing.T, appEnv string) (http.Handler, *pgxpool.Pool, 
 		APIService:  apiSvc,
 		PayCycleSvc: pcSvc,
 		DBPinger:    pool,
+		AuthConfig:  &authCfg,
 	})
-	return router, pool, store, jwtSecret
+	return router, pool, store, signToken
 }
 
 // assertLedgerInvariants verifies across the entire database schema that:
@@ -146,9 +147,9 @@ func assertLedgerInvariants(t *testing.T, pool *pgxpool.Pool) {
 }
 
 func TestPG_Scenario1_ProfileWalletsBeneficiariesAndRules(t *testing.T) {
-	router, pool, _, secret := newPGTestRouter(t, "development")
+	router, pool, _, signToken := newPGTestRouter(t, "development")
 	userID := repository.NewUUID()
-	token := makeTestHS256Token(secret, userID, "ada.pg@example.com", "user")
+	token := signToken(userID, "ada.pg@example.com", "user")
 
 	// Concurrent first GET /api/v1/me requests must all succeed and create exactly 1 profile + 1 main wallet.
 	const workers = 6
@@ -323,9 +324,9 @@ func TestPG_Scenario1_ProfileWalletsBeneficiariesAndRules(t *testing.T) {
 }
 
 func TestPG_Scenario2_SimulatePayIn_AutoSplit_Transactions_Dashboard_Notifications(t *testing.T) {
-	router, pool, _, secret := newPGTestRouter(t, "development")
+	router, pool, _, signToken := newPGTestRouter(t, "development")
 	userID := repository.NewUUID()
-	token := makeTestHS256Token(secret, userID, "payin.pg@example.com", "user")
+	token := signToken(userID, "payin.pg@example.com", "user")
 
 	// Bootstrap profile and approve KYC via test fixture.
 	if rec := doReq(router, http.MethodGet, "/api/v1/me", token, nil, nil); rec.Code != http.StatusOK {
@@ -474,9 +475,9 @@ func TestPG_Scenario2_SimulatePayIn_AutoSplit_Transactions_Dashboard_Notificatio
 }
 
 func TestPG_Scenario3_RunNow_DraftPaymentAndConcurrency(t *testing.T) {
-	router, pool, _, secret := newPGTestRouter(t, "development")
+	router, pool, _, signToken := newPGTestRouter(t, "development")
 	userID := repository.NewUUID()
-	token := makeTestHS256Token(secret, userID, "runnow.pg@example.com", "user")
+	token := signToken(userID, "runnow.pg@example.com", "user")
 
 	if rec := doReq(router, http.MethodGet, "/api/v1/me", token, nil, nil); rec.Code != http.StatusOK {
 		t.Fatalf("GET /me failed: %d", rec.Code)
@@ -567,11 +568,11 @@ func TestPG_Scenario3_RunNow_DraftPaymentAndConcurrency(t *testing.T) {
 }
 
 func TestPG_Scenario4_CrossUserIsolation(t *testing.T) {
-	router, pool, _, secret := newPGTestRouter(t, "development")
+	router, pool, _, signToken := newPGTestRouter(t, "development")
 	userA := repository.NewUUID()
 	userB := repository.NewUUID()
-	tokenA := makeTestHS256Token(secret, userA, "a.iso@example.com", "user")
-	tokenB := makeTestHS256Token(secret, userB, "b.iso@example.com", "user")
+	tokenA := signToken(userA, "a.iso@example.com", "user")
+	tokenB := signToken(userB, "b.iso@example.com", "user")
 
 	_ = doReq(router, http.MethodGet, "/api/v1/me", tokenA, nil, nil)
 	_ = doReq(router, http.MethodGet, "/api/v1/me", tokenB, nil, nil)
@@ -682,11 +683,11 @@ func TestPG_Scenario4_CrossUserIsolation(t *testing.T) {
 }
 
 func TestPG_Scenario5_AdminEndpointsAndAuditImmutability(t *testing.T) {
-	router, pool, _, secret := newPGTestRouter(t, "development")
+	router, pool, _, signToken := newPGTestRouter(t, "development")
 	custID := repository.NewUUID()
 	adminID := repository.NewUUID()
-	custToken := makeTestHS256Token(secret, custID, "cust.pg@example.com", "admin") // JWT role ignored
-	adminToken := makeTestHS256Token(secret, adminID, "admin.pg@example.com", "user")
+	custToken := signToken(custID, "cust.pg@example.com", "admin") // JWT role ignored
+	adminToken := signToken(adminID, "admin.pg@example.com", "user")
 
 	_ = doReq(router, http.MethodGet, "/api/v1/me", custToken, nil, nil)
 	_ = doReq(router, http.MethodGet, "/api/v1/me", adminToken, nil, nil)
@@ -748,9 +749,9 @@ func TestPG_Scenario5_AdminEndpointsAndAuditImmutability(t *testing.T) {
 }
 
 func TestPG_Traceability_MultiPaymentRunNow(t *testing.T) {
-	router, pool, _, secret := newPGTestRouter(t, "development")
+	router, pool, _, signToken := newPGTestRouter(t, "development")
 	userID := repository.NewUUID()
-	token := makeTestHS256Token(secret, userID, "trace.pg@example.com", "user")
+	token := signToken(userID, "trace.pg@example.com", "user")
 
 	_ = doReq(router, http.MethodGet, "/api/v1/me", token, nil, nil)
 	_, _ = pool.Exec(context.Background(), `UPDATE profiles SET kyc_status = 'approved' WHERE id = $1`, userID)
@@ -849,9 +850,9 @@ func TestPG_Traceability_MultiPaymentRunNow(t *testing.T) {
 }
 
 func TestPG_IdempotencyKey_PersistenceReplayAndConflict(t *testing.T) {
-	router, pool, _, secret := newPGTestRouter(t, "development")
+	router, pool, _, signToken := newPGTestRouter(t, "development")
 	userID := repository.NewUUID()
-	token := makeTestHS256Token(secret, userID, "idem.pg@example.com", "user")
+	token := signToken(userID, "idem.pg@example.com", "user")
 
 	_ = doReq(router, http.MethodGet, "/api/v1/me", token, nil, nil)
 	_, _ = pool.Exec(context.Background(), `UPDATE profiles SET kyc_status = 'approved' WHERE id = $1`, userID)
@@ -930,9 +931,9 @@ func TestPG_IdempotencyKey_PersistenceReplayAndConflict(t *testing.T) {
 }
 
 func TestPG_SQLInjection_SearchAndFilters(t *testing.T) {
-	router, pool, _, secret := newPGTestRouter(t, "development")
+	router, pool, _, signToken := newPGTestRouter(t, "development")
 	adminID := repository.NewUUID()
-	token := makeTestHS256Token(secret, adminID, "sqli.pg@example.com", "user")
+	token := signToken(adminID, "sqli.pg@example.com", "user")
 
 	_ = doReq(router, http.MethodGet, "/api/v1/me", token, nil, nil)
 	_, _ = pool.Exec(context.Background(), `UPDATE profiles SET role = 'admin', kyc_status = 'approved' WHERE id = $1`, adminID)

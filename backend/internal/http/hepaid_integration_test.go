@@ -22,7 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func newHePaidPGTestRouter(t *testing.T, webhookSecret, sweepSecret string) (http.Handler, *pgxpool.Pool, *hepaid.TestDoubleServer, *service.PaymentOrchestrator, string) {
+func newHePaidPGTestRouter(t *testing.T, webhookSecret, sweepSecret string) (http.Handler, *pgxpool.Pool, *hepaid.TestDoubleServer, *service.PaymentOrchestrator, func(sub, email, role string) string) {
 	t.Helper()
 	pool := testdb.OpenPool(t)
 	store := repository.NewPostgresStore(pool)
@@ -59,7 +59,7 @@ func newHePaidPGTestRouter(t *testing.T, webhookSecret, sweepSecret string) (htt
 		WebhookParser: hepaid.ParseServiceWebhookEvent,
 	})
 
-	const jwtSecret = "hepaid-pg-test-jwt-secret-32-char!"
+	authCfg, signToken, _ := newTestES256Fixture(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cfg := config.Config{
 		AppEnv:                 "development",
@@ -67,7 +67,7 @@ func newHePaidPGTestRouter(t *testing.T, webhookSecret, sweepSecret string) (htt
 		AllowedOrigins:         []string{"http://localhost:5173"},
 		TrustedProxy:           true,
 		TrustedProxyCount:      1,
-		SupabaseJWTSecret:      jwtSecret,
+		SupabaseURL:            authCfg.SupabaseURL,
 		RateLimitPerIPPerMin:   1000,
 		RateLimitPerUserPerMin: 1000,
 		HePaidWebhookSecret:    webhookSecret,
@@ -79,14 +79,15 @@ func newHePaidPGTestRouter(t *testing.T, webhookSecret, sweepSecret string) (htt
 		PayCycleSvc:  pcSvc,
 		Orchestrator: orch,
 		DBPinger:     pool,
+		AuthConfig:   &authCfg,
 	})
-	return router, pool, td, orch, jwtSecret
+	return router, pool, td, orch, signToken
 }
 
 func TestPG_HePaid_Provisioning_And_BeneficiaryLookup(t *testing.T) {
-	router, pool, td, _, secret := newHePaidPGTestRouter(t, "", "sweep_sec_1")
+	router, pool, td, _, signToken := newHePaidPGTestRouter(t, "", "sweep_sec_1")
 	userID := repository.NewUUID()
-	token := makeTestHS256Token(secret, userID, "prov@example.com", "user")
+	token := signToken(userID, "prov@example.com", "user")
 
 	_ = doReq(router, http.MethodGet, "/api/v1/me", token, nil, nil)
 
@@ -186,12 +187,12 @@ func TestPG_HePaid_Webhook_Concurrency_And_PollingInterchangeability(t *testing.
 	// 2. With webhook secret & sweep secret configured.
 	const whSecret = "whsec_pg_test_secret"
 	const sweepSecret = "sweep_pg_secret"
-	router, pool, td, _, jwtSecret := newHePaidPGTestRouter(t, whSecret, sweepSecret)
+	router, pool, td, _, signToken := newHePaidPGTestRouter(t, whSecret, sweepSecret)
 
 	userID := repository.NewUUID()
 	adminID := repository.NewUUID()
-	token := makeTestHS256Token(jwtSecret, userID, "wh@example.com", "user")
-	adminToken := makeTestHS256Token(jwtSecret, adminID, "admin.wh@example.com", "user")
+	token := signToken(userID, "wh@example.com", "user")
+	adminToken := signToken(adminID, "admin.wh@example.com", "user")
 
 	_ = doReq(router, http.MethodGet, "/api/v1/me", token, nil, nil)
 	_ = doReq(router, http.MethodGet, "/api/v1/me", adminToken, nil, nil)
@@ -325,10 +326,10 @@ func TestPG_HePaid_Webhook_Concurrency_And_PollingInterchangeability(t *testing.
 
 func TestPG_HePaid_TransferWorker_Race_Timeout_And_Outcome(t *testing.T) {
 	const whSecret = "whsec_tr_test_secret"
-	router, pool, td, orch, jwtSecret := newHePaidPGTestRouter(t, whSecret, "sweep_tr_sec")
+	router, pool, td, orch, signToken := newHePaidPGTestRouter(t, whSecret, "sweep_tr_sec")
 
 	userID := repository.NewUUID()
-	token := makeTestHS256Token(jwtSecret, userID, "tr@example.com", "user")
+	token := signToken(userID, "tr@example.com", "user")
 	_ = doReq(router, http.MethodGet, "/api/v1/me", token, nil, nil)
 	_, _ = pool.Exec(context.Background(), `UPDATE profiles SET kyc_status = 'approved' WHERE id = $1`, userID)
 	_ = doReq(router, http.MethodPost, "/api/v1/salary-account/provision", token, map[string]any{
