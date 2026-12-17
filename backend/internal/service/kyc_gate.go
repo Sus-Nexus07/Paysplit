@@ -10,10 +10,11 @@ import (
 type RestrictedAction string
 
 const (
-	ActionActivateRule RestrictedAction = "activate_rule"
-	ActionRunNow       RestrictedAction = "run_now"
-	ActionTransfer     RestrictedAction = "transfer"
-	ActionWalletToMain RestrictedAction = "wallet_to_main"
+	ActionActivateRule  RestrictedAction = "activate_rule"
+	ActionSalaryAccount RestrictedAction = "salary_account"
+	ActionRunNow        RestrictedAction = "run_now"
+	ActionTransfer      RestrictedAction = "transfer"
+	ActionWalletToMain  RestrictedAction = "wallet_to_main"
 )
 
 // TierLimitsConfig defines single-transaction limits for verified and unverified tiers.

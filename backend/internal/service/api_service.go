@@ -1327,6 +1327,9 @@ func (s *APIService) AdminReconcileLedger(ctx context.Context, adminID string) (
 		if err != nil {
 			return err
 		}
+		if lastSweep, err := tx.GetLastSuccessfulSweepAt(ctx); err == nil {
+			r.LastSuccessfulSweepAt = lastSweep
+		}
 		report = r
 		return tx.CreateAuditLog(ctx, domain.AuditLog{
 			UserID:       adminID,

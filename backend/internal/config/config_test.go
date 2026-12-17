@@ -19,6 +19,13 @@ func TestConfigLoad_ProductionFailFastAndDebugOff(t *testing.T) {
 	}
 
 	t.Setenv("SUPABASE_JWT_SECRET", "test-secret")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected production Load() to fail fast when HEPAID_BASE_URL / HEPAID_SECRET_KEY / SWEEP_SECRET are missing")
+	}
+
+	t.Setenv("HEPAID_BASE_URL", "https://api.example.com/v1")
+	t.Setenv("HEPAID_SECRET_KEY", "hp_live_sk_test")
+	t.Setenv("SWEEP_SECRET", "sweep_secret_test")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("expected valid production config, got %v", err)

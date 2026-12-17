@@ -39,6 +39,9 @@ type Config struct {
 	HePaidSecretKey     string
 	HePaidWebhookSecret string
 
+	SweepSecret            string
+	PollingIntervalSeconds int
+
 	SMTPHost      string
 	SMTPPort      int
 	SMTPUsername  string
@@ -94,6 +97,11 @@ func Load() (Config, error) {
 		trustedProxyCount = 1
 	}
 
+	pollingInterval, err := parsePositiveInt("POLLING_INTERVAL_SECONDS", 60)
+	if err != nil {
+		return Config{}, err
+	}
+
 	cfg := Config{
 		Port:                        getEnvOrDefault("PORT", "8080"),
 		AppEnv:                      appEnv,
@@ -117,10 +125,12 @@ func Load() (Config, error) {
 		DojahAppID:      strings.TrimSpace(os.Getenv("DOJAH_APP_ID")),
 		DojahPrivateKey: strings.TrimSpace(os.Getenv("DOJAH_PRIVATE_KEY")),
 
-		HePaidBaseURL:       strings.TrimSpace(os.Getenv("HEPAID_BASE_URL")),
-		HePaidAPIKey:        strings.TrimSpace(os.Getenv("HEPAID_API_KEY")),
-		HePaidSecretKey:     strings.TrimSpace(os.Getenv("HEPAID_SECRET_KEY")),
-		HePaidWebhookSecret: strings.TrimSpace(os.Getenv("HEPAID_WEBHOOK_SECRET")),
+		HePaidBaseURL:          strings.TrimSpace(os.Getenv("HEPAID_BASE_URL")),
+		HePaidAPIKey:           strings.TrimSpace(os.Getenv("HEPAID_API_KEY")),
+		HePaidSecretKey:        strings.TrimSpace(os.Getenv("HEPAID_SECRET_KEY")),
+		HePaidWebhookSecret:    strings.TrimSpace(os.Getenv("HEPAID_WEBHOOK_SECRET")),
+		SweepSecret:            strings.TrimSpace(os.Getenv("SWEEP_SECRET")),
+		PollingIntervalSeconds: pollingInterval,
 
 		SMTPHost:      getEnvOrDefault("SMTP_HOST", "smtp.zeptomail.com"),
 		SMTPPort:      smtpPort,
@@ -156,6 +166,15 @@ func (c Config) Validate() error {
 		}
 		if len(c.AllowedOrigins) == 0 {
 			return fmt.Errorf("FRONTEND_ORIGIN or CORS_ALLOWED_ORIGINS is required in production")
+		}
+		if c.HePaidBaseURL == "" {
+			return fmt.Errorf("HEPAID_BASE_URL is required in production")
+		}
+		if c.HePaidSecretKey == "" {
+			return fmt.Errorf("HEPAID_SECRET_KEY is required in production")
+		}
+		if c.SweepSecret == "" {
+			return fmt.Errorf("SWEEP_SECRET is required in production")
 		}
 	}
 	return nil
