@@ -2,7 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthContext'
 import { ToastProvider } from './components/ui/Toast'
 import { ComingSoonPage } from './pages/ComingSoonPage'
-import { DashboardPlaceholderPage } from './pages/DashboardPlaceholderPage'
+import { DashboardPage } from './pages/DashboardPage'
 import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage'
 import { ResetPasswordPage } from './pages/auth/ResetPasswordPage'
 import { SignInPage } from './pages/auth/SignInPage'
@@ -32,7 +32,7 @@ export function App() {
             <Route path="/reset-password" element={<ResetPasswordPage />} />
 
             <Route element={<ProtectedRoute />}>
-              <Route path="/dashboard" element={<DashboardPlaceholderPage />} />
+              <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/onboarding/profile" element={<OnboardingProfilePage />} />
               <Route path="/onboarding/kyc" element={<KycStatusPage />} />
               <Route path="/onboarding/salary-account" element={<SalaryAccountPage />} />
