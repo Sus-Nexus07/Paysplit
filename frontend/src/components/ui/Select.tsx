@@ -22,10 +22,16 @@ export function Select({ label, options, error, hint, placeholderOption, id, cla
 
   return (
     <div className="ps-field">
-      <label className="ps-label" htmlFor={selectId}>
-        {label}
-        {rest.required ? <span aria-hidden="true"> *</span> : null}
-      </label>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+        <label className="ps-label" htmlFor={selectId}>
+          {label}
+        </label>
+        {rest.required ? (
+          <span aria-hidden="true" style={{ color: 'var(--color-red-700)', fontWeight: 600 }}>
+            *
+          </span>
+        ) : null}
+      </div>
       <select
         id={selectId}
         className={`ps-select ${className}`.trim()}

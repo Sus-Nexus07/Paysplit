@@ -15,10 +15,16 @@ export function Input({ label, error, hint, id, className = '', ...rest }: Input
 
   return (
     <div className="ps-field">
-      <label className="ps-label" htmlFor={inputId}>
-        {label}
-        {rest.required ? <span aria-hidden="true"> *</span> : null}
-      </label>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+        <label className="ps-label" htmlFor={inputId}>
+          {label}
+        </label>
+        {rest.required ? (
+          <span aria-hidden="true" style={{ color: 'var(--color-red-700)', fontWeight: 600 }}>
+            *
+          </span>
+        ) : null}
+      </div>
       <input
         id={inputId}
         className={`ps-input ${className}`.trim()}

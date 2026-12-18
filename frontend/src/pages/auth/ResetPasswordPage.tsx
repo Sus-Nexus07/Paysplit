@@ -1,6 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../auth/auth-context'
+import { AuthLayout } from '../../components/auth/AuthLayout'
+import { Button } from '../../components/ui/Button'
+import { Input } from '../../components/ui/Input'
 import { checkPasswordRequirements } from '../../lib/password'
 
 export function ResetPasswordPage() {
@@ -11,12 +14,19 @@ export function ResetPasswordPage() {
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
-  const pwCheck = checkPasswordRequirements(password)
+  const check = checkPasswordRequirements(password)
+  const rules = [
+    { id: 'len', label: 'At least 10 characters', met: check.minLength },
+    { id: 'lower', label: 'One lowercase letter', met: check.hasLowercase },
+    { id: 'upper', label: 'One uppercase letter', met: check.hasUppercase },
+    { id: 'digit', label: 'One number', met: check.hasDigit },
+    { id: 'symbol', label: 'One symbol', met: check.hasSymbol },
+  ]
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setError(null)
-    if (!pwCheck.isValid) {
+    if (!check.isValid) {
       setError('Password does not meet all security requirements.')
       return
     }
@@ -27,7 +37,7 @@ export function ResetPasswordPage() {
     setSubmitting(true)
     try {
       await updatePassword(password)
-      navigate('/dashboard', { replace: true })
+      navigate('/signin', { replace: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update password.')
     } finally {
@@ -36,40 +46,58 @@ export function ResetPasswordPage() {
   }
 
   return (
-    <main>
-      <h1>Choose a new password</h1>
-      <form onSubmit={handleSubmit} noValidate>
-        <div>
-          <label htmlFor="reset-password">New password</label>
-          <input
-            id="reset-password"
-            type="password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="new-password"
-          />
-        </div>
-        <div>
-          <label htmlFor="reset-confirm-password">Confirm new password</label>
-          <input
-            id="reset-confirm-password"
-            type="password"
-            required
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            autoComplete="new-password"
-          />
-        </div>
-        {error && (
-          <p role="alert" aria-live="assertive">
+    <AuthLayout title="Set a new password" subtitle="Choose a strong password for your PaySplit account">
+      <form onSubmit={handleSubmit} noValidate style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        {error ? (
+          <div role="alert" className="ps-alert ps-alert-error">
             {error}
-          </p>
-        )}
-        <button type="submit" disabled={submitting}>
-          {submitting ? 'Updating...' : 'Update password'}
-        </button>
+          </div>
+        ) : null}
+
+        <Input
+          label="New password"
+          type="password"
+          autoComplete="new-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+        />
+
+        <ul
+          aria-label="Password requirements"
+          style={{
+            listStyle: 'none',
+            padding: '0.75rem',
+            margin: 0,
+            background: 'var(--color-surface-muted)',
+            border: '1px solid var(--color-gray-150)',
+            borderRadius: 'var(--radius-sm)',
+            fontSize: '0.8125rem',
+            display: 'grid',
+            gap: '0.25rem',
+          }}
+        >
+          {rules.map((r) => (
+            <li key={r.id} style={{ color: r.met ? 'var(--color-green-700)' : 'var(--color-gray-700)' }}>
+              <span aria-hidden="true">{r.met ? '✓ ' : '○ '}</span>
+              {r.label}
+            </li>
+          ))}
+        </ul>
+
+        <Input
+          label="Confirm new password"
+          type="password"
+          autoComplete="new-password"
+          value={confirmPassword}
+          onChange={(e) => setConfirmPassword(e.target.value)}
+          required
+        />
+
+        <Button type="submit" size="lg" loading={submitting}>
+          Update password
+        </Button>
       </form>
-    </main>
+    </AuthLayout>
   )
 }

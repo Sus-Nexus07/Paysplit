@@ -1,37 +1,49 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthContext'
+import { ToastProvider } from './components/ui/Toast'
+import { ComingSoonPage } from './pages/ComingSoonPage'
 import { DashboardPlaceholderPage } from './pages/DashboardPlaceholderPage'
 import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage'
 import { ResetPasswordPage } from './pages/auth/ResetPasswordPage'
 import { SignInPage } from './pages/auth/SignInPage'
 import { SignUpPage } from './pages/auth/SignUpPage'
 import { VerifyEmailPage } from './pages/auth/VerifyEmailPage'
+import { KycStatusPage } from './pages/onboarding/KycStatusPage'
+import { OnboardingProfilePage } from './pages/onboarding/OnboardingProfilePage'
+import { SalaryAccountPage } from './pages/onboarding/SalaryAccountPage'
 import { ProtectedRoute, PublicOnlyRoute, UnverifiedRoute } from './routes/guards'
 
 export function App() {
   return (
     <AuthProvider>
-      <BrowserRouter>
-        <Routes>
-          <Route element={<PublicOnlyRoute />}>
-            <Route path="/signin" element={<SignInPage />} />
-            <Route path="/signup" element={<SignUpPage />} />
-            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-          </Route>
+      <ToastProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route element={<PublicOnlyRoute />}>
+              <Route path="/signin" element={<SignInPage />} />
+              <Route path="/signup" element={<SignUpPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+            </Route>
 
-          <Route element={<UnverifiedRoute />}>
-            <Route path="/verify-email" element={<VerifyEmailPage />} />
-          </Route>
+            <Route element={<UnverifiedRoute />}>
+              <Route path="/verify-email" element={<VerifyEmailPage />} />
+            </Route>
 
-          <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
 
-          <Route element={<ProtectedRoute />}>
-            <Route path="/dashboard" element={<DashboardPlaceholderPage />} />
-          </Route>
+            <Route element={<ProtectedRoute />}>
+              <Route path="/dashboard" element={<DashboardPlaceholderPage />} />
+              <Route path="/onboarding/profile" element={<OnboardingProfilePage />} />
+              <Route path="/onboarding/kyc" element={<KycStatusPage />} />
+              <Route path="/onboarding/salary-account" element={<SalaryAccountPage />} />
+              <Route path="/transactions" element={<ComingSoonPage title="Transactions" />} />
+              <Route path="/notifications" element={<ComingSoonPage title="Notifications" />} />
+            </Route>
 
-          <Route path="*" element={<Navigate to="/dashboard" replace />} />
-        </Routes>
-      </BrowserRouter>
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          </Routes>
+        </BrowserRouter>
+      </ToastProvider>
     </AuthProvider>
   )
 }
