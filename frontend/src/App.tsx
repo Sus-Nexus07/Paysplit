@@ -13,6 +13,8 @@ import { VerifyEmailPage } from './pages/auth/VerifyEmailPage'
 import { KycStatusPage } from './pages/onboarding/KycStatusPage'
 import { OnboardingProfilePage } from './pages/onboarding/OnboardingProfilePage'
 import { SalaryAccountPage } from './pages/onboarding/SalaryAccountPage'
+import { SplitRuleFormPage } from './pages/rules/SplitRuleFormPage'
+import { SplitRulesPage } from './pages/rules/SplitRulesPage'
 import { WalletDetailPage } from './pages/wallets/WalletDetailPage'
 import { WalletsPage } from './pages/wallets/WalletsPage'
 import { ProtectedRoute, PublicOnlyRoute, UnverifiedRoute } from './routes/guards'
@@ -44,6 +46,9 @@ export function App() {
               <Route path="/wallets/:id" element={<WalletDetailPage />} />
               <Route path="/beneficiaries" element={<BeneficiariesPage />} />
               <Route path="/beneficiaries/:id" element={<BeneficiaryDetailPage />} />
+              <Route path="/rules" element={<SplitRulesPage />} />
+              <Route path="/rules/new" element={<SplitRuleFormPage />} />
+              <Route path="/rules/:id" element={<SplitRuleFormPage />} />
               <Route path="/transactions" element={<ComingSoonPage title="Transactions" />} />
               <Route path="/notifications" element={<ComingSoonPage title="Notifications" />} />
             </Route>
