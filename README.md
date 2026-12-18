@@ -38,3 +38,16 @@ The API server sends strict API security headers (`X-Content-Type-Options`, `Con
 - **Public HTTPS required for webhooks (even in test mode):** HePaid refuses `localhost` and private IP addresses when registering webhook endpoints. For local development with webhooks, expose the backend via a public HTTPS tunnel (e.g. Cloudflare Tunnel or ngrok) pointing to `POST /webhooks/hepaid` and set `HEPAID_WEBHOOK_SECRET` (`whsec_...`).
 - **Polling-first fallback:** `HEPAID_WEBHOOK_SECRET` is optional. If it is unset, `POST /webhooks/hepaid` returns `404` (unsigned events are never accepted), the server logs a startup warning, and all incoming credits and transfer outcomes are reconciled via polling.
 - **Sweeper job (`POST /internal/jobs/sweep` and `cmd/sweep`):** An external scheduler (such as GitHub Actions cron or a free uptime pinger) can call `POST /internal/jobs/sweep` with header `X-Sweep-Secret: <SWEEP_SECRET>`, or run `go run ./cmd/sweep`. The sweeper is idempotent and processes pending webhook events, submits pending transfers, polls stuck processing transfers, polls active virtual-account credits, and records ledger reconciliation status.
+
+## Frontend Setup (`./frontend`)
+
+1. Copy `.env.example` values into `frontend/.env.local` using **public** values only:
+   - `VITE_API_BASE_URL` (e.g. `http://localhost:8080`)
+   - `VITE_SUPABASE_URL`
+   - `VITE_SUPABASE_PUBLISHABLE_KEY`
+2. Install dependencies and run scripts (requires Node.js 20.19+ / 22+ / 24+):
+   - `npm install`
+   - `npm run dev` — start Vite dev server (`http://localhost:5173`)
+   - `npm run lint` — run ESLint
+   - `npm run build` — TypeScript check + production Vite bundle (`dist/`, sourcemaps disabled)
+   - `npm test` — run Vitest + Testing Library unit tests
