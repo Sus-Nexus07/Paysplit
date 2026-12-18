@@ -1,6 +1,8 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthContext'
 import { ToastProvider } from './components/ui/Toast'
+import { BeneficiariesPage } from './pages/beneficiaries/BeneficiariesPage'
+import { BeneficiaryDetailPage } from './pages/beneficiaries/BeneficiaryDetailPage'
 import { ComingSoonPage } from './pages/ComingSoonPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage'
@@ -40,6 +42,8 @@ export function App() {
               <Route path="/onboarding/salary-account" element={<SalaryAccountPage />} />
               <Route path="/wallets" element={<WalletsPage />} />
               <Route path="/wallets/:id" element={<WalletDetailPage />} />
+              <Route path="/beneficiaries" element={<BeneficiariesPage />} />
+              <Route path="/beneficiaries/:id" element={<BeneficiaryDetailPage />} />
               <Route path="/transactions" element={<ComingSoonPage title="Transactions" />} />
               <Route path="/notifications" element={<ComingSoonPage title="Notifications" />} />
             </Route>
