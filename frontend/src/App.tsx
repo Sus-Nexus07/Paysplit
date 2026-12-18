@@ -11,6 +11,8 @@ import { VerifyEmailPage } from './pages/auth/VerifyEmailPage'
 import { KycStatusPage } from './pages/onboarding/KycStatusPage'
 import { OnboardingProfilePage } from './pages/onboarding/OnboardingProfilePage'
 import { SalaryAccountPage } from './pages/onboarding/SalaryAccountPage'
+import { WalletDetailPage } from './pages/wallets/WalletDetailPage'
+import { WalletsPage } from './pages/wallets/WalletsPage'
 import { ProtectedRoute, PublicOnlyRoute, UnverifiedRoute } from './routes/guards'
 
 export function App() {
@@ -36,6 +38,8 @@ export function App() {
               <Route path="/onboarding/profile" element={<OnboardingProfilePage />} />
               <Route path="/onboarding/kyc" element={<KycStatusPage />} />
               <Route path="/onboarding/salary-account" element={<SalaryAccountPage />} />
+              <Route path="/wallets" element={<WalletsPage />} />
+              <Route path="/wallets/:id" element={<WalletDetailPage />} />
               <Route path="/transactions" element={<ComingSoonPage title="Transactions" />} />
               <Route path="/notifications" element={<ComingSoonPage title="Notifications" />} />
             </Route>
