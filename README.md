@@ -51,3 +51,19 @@ The API server sends strict API security headers (`X-Content-Type-Options`, `Con
    - `npm run lint` — run ESLint
    - `npm run build` — TypeScript check + production Vite bundle (`dist/`, sourcemaps disabled)
    - `npm test` — run Vitest + Testing Library unit tests
+
+### Running Backend + Frontend Together & CORS Origins
+
+1. Start the Go backend on port `8080` (with `CORS_ALLOWED_ORIGINS=http://localhost:5173`):
+   ```bash
+   cd backend
+   APP_ENV=development PORT=8080 CORS_ALLOWED_ORIGINS=http://localhost:5173 DATABASE_URL="postgres://..." SUPABASE_URL="https://<project>.supabase.co" go run ./cmd/api
+   ```
+2. Start the Vite frontend on port `5173` (pointing `VITE_API_BASE_URL=http://localhost:8080` in `frontend/.env.local`):
+   ```bash
+   cd frontend
+   npm run dev
+   ```
+3. **Allowed CORS origins on the backend**:
+   - Local development: `http://localhost:5173` (and `http://127.0.0.1:5173` if used)
+   - Production: your exact deployed frontend origin (e.g. `https://app.paysplit.example` / Vercel domain), never `*`.
