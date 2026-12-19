@@ -1,23 +1,30 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthContext'
 import { ToastProvider } from './components/ui/Toast'
+import { AdminPage } from './pages/admin/AdminPage'
+import { AdminUserDetailPage } from './pages/admin/AdminUserDetailPage'
 import { BeneficiariesPage } from './pages/beneficiaries/BeneficiariesPage'
 import { BeneficiaryDetailPage } from './pages/beneficiaries/BeneficiaryDetailPage'
-import { ComingSoonPage } from './pages/ComingSoonPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage'
 import { ResetPasswordPage } from './pages/auth/ResetPasswordPage'
 import { SignInPage } from './pages/auth/SignInPage'
 import { SignUpPage } from './pages/auth/SignUpPage'
 import { VerifyEmailPage } from './pages/auth/VerifyEmailPage'
+import { NotificationsPage } from './pages/notifications/NotificationsPage'
 import { KycStatusPage } from './pages/onboarding/KycStatusPage'
 import { OnboardingProfilePage } from './pages/onboarding/OnboardingProfilePage'
 import { SalaryAccountPage } from './pages/onboarding/SalaryAccountPage'
 import { SplitRuleFormPage } from './pages/rules/SplitRuleFormPage'
 import { SplitRulesPage } from './pages/rules/SplitRulesPage'
+import { SettingsPage } from './pages/settings/SettingsPage'
+import { SplitExecutionDetailPage } from './pages/splits/SplitExecutionDetailPage'
+import { SplitsPage } from './pages/splits/SplitsPage'
+import { ReceiptPage } from './pages/transactions/ReceiptPage'
+import { TransactionsPage } from './pages/transactions/TransactionsPage'
 import { WalletDetailPage } from './pages/wallets/WalletDetailPage'
 import { WalletsPage } from './pages/wallets/WalletsPage'
-import { ProtectedRoute, PublicOnlyRoute, UnverifiedRoute } from './routes/guards'
+import { AdminRoute, ProtectedRoute, PublicOnlyRoute, UnverifiedRoute } from './routes/guards'
 
 export function App() {
   return (
@@ -49,8 +56,17 @@ export function App() {
               <Route path="/rules" element={<SplitRulesPage />} />
               <Route path="/rules/new" element={<SplitRuleFormPage />} />
               <Route path="/rules/:id" element={<SplitRuleFormPage />} />
-              <Route path="/transactions" element={<ComingSoonPage title="Transactions" />} />
-              <Route path="/notifications" element={<ComingSoonPage title="Notifications" />} />
+              <Route path="/splits" element={<SplitsPage />} />
+              <Route path="/splits/:id" element={<SplitExecutionDetailPage />} />
+              <Route path="/transactions" element={<TransactionsPage />} />
+              <Route path="/receipts/:id" element={<ReceiptPage />} />
+              <Route path="/notifications" element={<NotificationsPage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+
+              <Route element={<AdminRoute />}>
+                <Route path="/admin" element={<AdminPage />} />
+                <Route path="/admin/users/:id" element={<AdminUserDetailPage />} />
+              </Route>
             </Route>
 
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
