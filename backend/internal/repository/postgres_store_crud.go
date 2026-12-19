@@ -160,7 +160,10 @@ func (t *postgresTx) UpdateKYCVerification(ctx context.Context, v domain.KYCVeri
 
 func (t *postgresTx) CountKYCVerifications(ctx context.Context, userID string) (int, error) {
 	var cnt int
-	err := t.tx.QueryRow(ctx, `SELECT COUNT(*) FROM kyc_verifications WHERE user_id = $1`, userID).Scan(&cnt)
+	err := t.tx.QueryRow(ctx, `
+		SELECT COUNT(*) FROM kyc_verifications
+		WHERE user_id = $1 AND COALESCE(metadata->>'provider_unavailable', '') <> 'true'
+	`, userID).Scan(&cnt)
 	return cnt, mapPGError(err)
 }
 

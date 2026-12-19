@@ -76,6 +76,7 @@ func (s *APIService) StartKYC(ctx context.Context, in StartKYCInput, provisioner
 	}
 
 	var profile domain.Profile
+	var priorStatus domain.KYCStatus
 	var kycRec domain.KYCVerification
 	err := s.store.WithTx(ctx, func(tx repository.TxStore) error {
 		var pErr error
@@ -83,6 +84,7 @@ func (s *APIService) StartKYC(ctx context.Context, in StartKYCInput, provisioner
 		if pErr != nil {
 			return pErr
 		}
+		priorStatus = profile.KYCStatus
 		if profile.KYCStatus.IsApproved() {
 			return fmt.Errorf("%w: KYC is already approved", domain.ErrConflict)
 		}
@@ -162,6 +164,65 @@ func (s *APIService) StartKYC(ctx context.Context, in StartKYCInput, provisioner
 	})
 
 	if vErr != nil {
+		if errors.Is(vErr, domain.ErrProviderUnavailable) || errors.Is(vErr, domain.ErrProviderNotConfigured) {
+			if s.logger != nil {
+				s.logger.Warn("kyc provider unavailable", "user_id", in.UserID, "error", vErr)
+			}
+			if s.enableManualKYCReview {
+				_ = s.store.WithTx(ctx, func(tx repository.TxStore) error {
+					kycRec.Provider = "manual_review"
+					kycRec.Status = domain.KYCInReview
+					kycRec.Metadata = map[string]any{"manual_review": true, "fallback_from_unavailable": true}
+					_ = tx.UpdateKYCVerification(ctx, kycRec)
+					_ = tx.UpdateProfileKYCStatus(ctx, in.UserID, domain.KYCInReview)
+					_ = tx.CreateNotification(ctx, domain.Notification{
+						UserID:  in.UserID,
+						Type:    "kyc_in_review",
+						Title:   "KYC submitted for review",
+						Message: "Your identity submission is pending manual review. You will be notified once reviewed.",
+						Channel: "in_app",
+					})
+					return tx.CreateAuditLog(ctx, domain.AuditLog{
+						UserID:       in.UserID,
+						ActorType:    "system",
+						Action:       "kyc_manual_fallback",
+						ResourceType: "kyc_verification",
+						ResourceID:   kycRec.ID,
+						Metadata:     map[string]any{"status": "in_review", "masked_id": maskedID},
+					})
+				})
+				DispatchEmail(ctx, s.store, s.emailSender, s.logger, in.UserID,
+					"kyc:"+kycRec.ID+":in_review", "kyc_status",
+					"PaySplit: KYC verification submitted for review",
+					"Your identity verification is pending review",
+					[]string{"ID Type: " + idType, "Masked ID: " + maskedID, "Status: Pending review"},
+					true,
+				)
+				return StartKYCOutput{
+					VerificationID: kycRec.ID,
+					Status:         domain.KYCInReview,
+					DisplayStatus:  domain.KYCInReview.DisplayStatus(),
+					MaskedID:       maskedID,
+				}, nil
+			}
+			_ = s.store.WithTx(ctx, func(tx repository.TxStore) error {
+				kycRec.Status = domain.KYCFailed
+				kycRec.FailureReason = "Verification temporarily unavailable"
+				kycRec.Metadata = map[string]any{"provider_unavailable": true}
+				_ = tx.UpdateKYCVerification(ctx, kycRec)
+				_ = tx.UpdateProfileKYCStatus(ctx, in.UserID, priorStatus)
+				return tx.CreateAuditLog(ctx, domain.AuditLog{
+					UserID:       in.UserID,
+					ActorType:    "system",
+					Action:       "kyc_provider_unavailable",
+					ResourceType: "kyc_verification",
+					ResourceID:   kycRec.ID,
+					Metadata:     map[string]any{"masked_id": maskedID},
+				})
+			})
+			return StartKYCOutput{}, domain.ErrProviderUnavailable
+		}
+
 		if errors.Is(vErr, domain.ErrAmbiguousOutcome) || errors.Is(vErr, domain.ErrTemporaryFailure) {
 			// Timeout / 5xx / 429: keep pending, never approve!
 			_ = s.store.WithTx(ctx, func(tx repository.TxStore) error {

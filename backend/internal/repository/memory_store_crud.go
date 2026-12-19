@@ -52,7 +52,7 @@ func (t *memoryTx) UpdateKYCVerification(_ context.Context, v domain.KYCVerifica
 func (t *memoryTx) CountKYCVerifications(_ context.Context, userID string) (int, error) {
 	n := 0
 	for _, v := range t.state.kycVerifications {
-		if v.UserID == userID {
+		if v.UserID == userID && v.Metadata["provider_unavailable"] != true {
 			n++
 		}
 	}

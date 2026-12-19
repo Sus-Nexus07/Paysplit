@@ -222,7 +222,7 @@ func WriteDomainErrorCtx(ctx context.Context, w http.ResponseWriter, logger *slo
 	case errors.Is(err, domain.ErrProviderNotConfigured):
 		WriteError(w, http.StatusServiceUnavailable, "PROVIDER_NOT_CONFIGURED", "Provider not configured")
 	case errors.Is(err, domain.ErrProviderUnavailable):
-		WriteError(w, http.StatusBadGateway, "PROVIDER_UNAVAILABLE", "External service is temporarily unavailable")
+		WriteError(w, http.StatusServiceUnavailable, "PROVIDER_UNAVAILABLE", "Verification is temporarily unavailable. Please try again shortly.")
 	default:
 		if logger != nil {
 			reqID := RequestIDFromContext(ctx)
