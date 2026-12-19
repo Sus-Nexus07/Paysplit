@@ -256,6 +256,7 @@ type Notification struct {
 	Channel   string
 	IsRead    bool
 	EmailSent bool
+	DedupeKey string
 	CreatedAt time.Time
 }
 
