@@ -143,18 +143,18 @@ type Profile struct {
 }
 
 type Wallet struct {
-	ID               string
-	UserID           string
-	WalletType       WalletType
-	Name             string
-	Category         string
-	TargetAmountKobo *Kobo
-	Description      string
-	Currency         string
-	AvailableKobo    Kobo
-	ReservedKobo     Kobo
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	ID               string     `json:"id"`
+	UserID           string     `json:"user_id"`
+	WalletType       WalletType `json:"wallet_type"`
+	Name             string     `json:"name"`
+	Category         string     `json:"category"`
+	TargetAmountKobo *Kobo      `json:"target_amount_kobo"`
+	Description      string     `json:"description"`
+	Currency         string     `json:"currency"`
+	AvailableKobo    Kobo       `json:"available_kobo"`
+	ReservedKobo     Kobo       `json:"reserved_kobo"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
 }
 
 type Beneficiary struct {
@@ -173,20 +173,20 @@ type Beneficiary struct {
 }
 
 type SplitRule struct {
-	ID              string
-	UserID          string
-	Name            string
-	TargetType      TargetType
-	WalletID        string
-	BeneficiaryID   string
-	AllocationType  AllocationType
-	FixedAmountKobo Kobo
-	PercentageBps   BasisPoints
-	Priority        int
-	Status          RuleStatus
-	IsActive        bool
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	ID              string         `json:"id"`
+	UserID          string         `json:"user_id"`
+	Name            string         `json:"name"`
+	TargetType      TargetType     `json:"target_type"`
+	WalletID        string         `json:"wallet_id"`
+	BeneficiaryID   string         `json:"beneficiary_id"`
+	AllocationType  AllocationType `json:"allocation_type"`
+	FixedAmountKobo Kobo           `json:"fixed_amount_kobo"`
+	PercentageBps   BasisPoints    `json:"percentage_bps"`
+	Priority        int            `json:"priority"`
+	Status          RuleStatus     `json:"status"`
+	IsActive        bool           `json:"is_active"`
+	CreatedAt       time.Time      `json:"created_at"`
+	UpdatedAt       time.Time      `json:"updated_at"`
 }
 
 func (r SplitRule) IsRuleActive() bool {
@@ -300,18 +300,18 @@ type VirtualAccountBank struct {
 }
 
 type CollectionAccount struct {
-	ID                string
-	UserID            string
-	Provider          string
-	AccountNumber     string
-	BankName          string
-	BankCode          string
-	AccountName       string
-	ProviderReference string
-	Status            string
-	Accounts          []VirtualAccountBank
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	ID                string               `json:"id"`
+	UserID            string               `json:"user_id"`
+	Provider          string               `json:"provider"`
+	AccountNumber     string               `json:"account_number"`
+	BankName          string               `json:"bank_name"`
+	BankCode          string               `json:"bank_code"`
+	AccountName       string               `json:"account_name"`
+	ProviderReference string               `json:"provider_reference"`
+	Status            string               `json:"status"`
+	Accounts          []VirtualAccountBank `json:"accounts"`
+	CreatedAt         time.Time            `json:"created_at"`
+	UpdatedAt         time.Time            `json:"updated_at"`
 }
 
 type PayCycleAllocation struct {

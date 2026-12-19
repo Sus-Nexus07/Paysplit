@@ -158,6 +158,7 @@ func (h *apiHandlers) getWallet(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"wallet":      wallet,
 		"linked_rule": rule,
+		"split_rule":  rule,
 	})
 }
 
@@ -305,6 +306,7 @@ func (h *apiHandlers) getBeneficiary(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"beneficiary": beneficiaryDTO(b),
 		"linked_rule": rule,
+		"split_rule":  rule,
 	})
 }
 
