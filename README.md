@@ -1,80 +1,153 @@
-# PaySplit Backend
+# PaySplit
 
-PaySplit is a fintech salary-splitting backend built in Go with PostgreSQL double-entry ledger accounting.
+PaySplit is a full-stack salary-splitting platform for Nigerian Naira (NGN) built with Go, PostgreSQL, React, and TypeScript. Employees receive salary into a dedicated virtual account and automatically or manually split funds across goal wallets and bank beneficiaries according to priority-ordered fixed and percentage rules, backed by an immutable double-entry ledger.
 
-## Running Migrations
+## Table of Contents
+
+- [Architecture](#architecture)
+- [Key Features](#key-features)
+- [Design Decisions and Trade-offs](#design-decisions-and-trade-offs)
+- [Security](#security)
+- [Test Evidence](#test-evidence)
+- [Getting Started](#getting-started)
+- [Demo & Links](#demo--links)
+- [Known Limitations and Honest Notes](#known-limitations-and-honest-notes)
+- [FAQ](#faq)
+- [Future Work](#future-work)
+- [Author & License](#author--license)
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Web["React + TypeScript SPA (Vercel / Vite)"] -->|HTTPS + ES256 JWT| API["Go API Server (net/http)"]
+    API -->|pgx/v5 + ACID + Advisory Locks| DB["PostgreSQL (Supabase)"]
+    API -->|Provisioning, Transfers, Polling| Pay["Payment Provider (Monnify / HePaid)"]
+    API -->|BVN/NIN + Selfie in memory| KYC["KYC Provider (Dojah / Manual Queue)"]
+    API -->|STARTTLS 587| Mail["SMTP Notifier"]
+    Pay -->|Webhooks| API
+    Cron["GitHub Actions Sweep (5m)"] -->|POST /internal/jobs/sweep| API
+```
+
+## Key Features
+
+- **Onboarding & KYC**: Profile setup (country, phone, expected salary day), KYC verification via Dojah (BVN/NIN + selfie) or audited manual review fallback (`ENABLE_MANUAL_KYC_REVIEW=true`), and dedicated salary virtual account provisioning (`POST /api/v1/salary-account/provision`).
+- **Wallets & Beneficiaries**: Main wallet plus goal wallets with move-to-main support; bank beneficiaries with bank list lookup, name enquiry, and masked account numbers (`*****1234`).
+- **Priority Split Rules**: Fixed (`kobo`) and percentage (`basis points`) rules with priority `1..10`, one-rule-per-destination enforcement (`409 RULE_ALREADY_EXISTS`), draft/active/paused lifecycle, and KYC gating for external payouts.
+- **Automatic & Manual Splits**: Automatic splitting on confirmed incoming salary credits, plus **Run Now** preview (`GET /api/v1/splits/run-now/preview`) and idempotent execution (`POST /api/v1/splits/run-now`).
+- **Transactions, Receipts & Statements**: Filterable/searchable transaction history, printable transaction receipts (`GET /api/v1/transactions/{id}/receipt`, `/receipts/:id`), and formula-injection-safe CSV statements (`GET /api/v1/statements?format=csv`).
+- **Notifications**: In-app notification bell with unread count, mark-read, notification preferences, and deduped HTML-escaped SMTP emails.
+- **Admin Console & Reconciliation**: User directory and detail tabs, sandbox simulated pay-in (`POST /api/v1/admin/simulate-payin`), manual KYC approval/rejection queue, and ledger-to-projection reconciliation (`GET /api/v1/admin/reconciliation`).
+
+## Design Decisions and Trade-offs
+
+- **Integer kobo and basis points**: All monetary values are stored and computed in `int64` kobo (`100` kobo = `1` NGN) and percentages in basis points (`10000` bps = `100%`) with deterministic floor rounding. No floating-point money math exists on backend or frontend.
+- **Double-entry ledger with derived reconciliation**: Every credit, allocation, reversal, and provider fee posts balanced debit/credit entries to `ledger_entries` (enforced immutable via SQL triggers in `backend/migrations/003_ledger_immutability.sql`). Wallet balances are cached projections verified by `GET /api/v1/admin/reconciliation`.
+- **Idempotency at every layer**: HTTP writes (`POST /api/v1/splits/run-now`, `POST /api/v1/wallets/{id}/move-to-main`, `POST /api/v1/admin/simulate-payin`) persist `(user_id, endpoint, key)` + SHA-256 request hash in PostgreSQL, returning `409`/`422` on body mismatch, backed by unique constraints on `pay_cycles`, `incoming_payments`, and `webhook_events`.
+- **Webhooks plus polling fallback**: Monnify sandbox sends unsigned webhooks. In `MONNIFY_ENV=sandbox`, `POST /webhooks/monnify` treats payloads strictly as hints and verifies every transaction/transfer via Monnify's API before acting; `live` mode enforces HMAC-SHA512 (`monnify-signature`). The sweeper (`POST /internal/jobs/sweep` and `cmd/sweep`) also polls credits and stuck transfers directly.
+- **Provider-agnostic ports & region router**: Domain and service packages import no provider packages; `PAYMENT_PROVIDER=monnify|hepaid` selects the payment adapter and a country region router selects KYC verification.
+- **In-memory PII handling**: BVN, NIN, and selfie payloads are validated and forwarded to the provider strictly in memory—never persisted, logged, or placed in audit metadata or error messages.
+- **ES256 JWKS-only authentication**: Access tokens are verified exclusively against `SUPABASE_URL/auth/v1/.well-known/jwks.json` using pinned `ES256`, `kid`, `iss`, `aud`, `exp`/`nbf`, and UUID `sub`, failing closed when keys are unavailable.
+- **Per-rule skip semantics**: If remaining funds cannot cover a rule's full requested amount, that rule is skipped with a recorded reason and lower-priority rules continue evaluating against remaining funds.
+
+## Security
+
+- **Secrets & PII**: Fail-fast production config validation; no secret defaults; BVN/NIN/selfie and OTPs never logged or stored.
+- **Access Control & Audit**: Every user query is scoped by authenticated `user_id`; admin routes enforce admin role and append immutable rows to `audit_logs`.
+- **HTTP Hardening**: Strict CORS origin allowlist (wildcards rejected), security headers (`X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options: DENY`, CSP in `frontend/vercel.json`), trusted-proxy-aware IP + user rate limiting, CSV cell neutralization (`=`, `+`, `-`, `@`, tab, CR), and HTML-escaped SMTP templates.
+- **Vulnerability Checks**: `govulncheck ./...` (backend) and `npm audit --omit=dev` (frontend) both report 0 vulnerabilities.
+
+## Test Evidence
+
+- **Backend (`cd backend && go test -race -count=1 ./...`)**: All 12 Go packages pass, including 14 end-to-end `TestPG_*` PostgreSQL integration suites, `TestPostgresStore_*` concurrency/idempotency tests, `TestApply_*`, and `TestHarness_AppliesAllMigrations` (all 11 migrations in `backend/migrations/`).
+- **Frontend (`cd frontend && npm run lint && npm run build && npm test`)**: ESLint, `tsc -b && vite build`, and all 9 Vitest suites (21 tests: money math, API error mapping, password rules, status mapping, route/admin guards, sign-up validation, KYC flow, 409 rule redirect, and Run Now review flow) pass.
+
+## Getting Started
+
+### Prerequisites
+
+- Go `1.27+`
+- Node.js `20+` and npm
+- PostgreSQL `15+` (or Supabase)
+
+### Environment Setup
+
+1. Copy `.env.example` to `.env` for backend configuration and `frontend/.env.local` for frontend public variables (`VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`).
+2. Never commit `.env` or `.env.local`.
+
+### Database Migrations
 
 ```bash
 cd backend
 DATABASE_URL="postgres://..." go run ./cmd/migrate
 ```
 
-Migrations in `backend/migrations/` are applied in numeric order inside individual transactions, recorded in `schema_migrations`, and verified by SHA-256 checksum on every run.
+Or set `RUN_MIGRATIONS_ON_START=true` (advisory-lock protected) when running the API server.
 
-## Running the API
+### Run Locally (Backend + Frontend)
 
+Terminal 1 (Go API on `:8080`):
 ```bash
 cd backend
-APP_ENV=development DATABASE_URL="postgres://..." SUPABASE_JWT_SECRET="..." go run ./cmd/api
+go run ./cmd/api
 ```
 
-## Running Tests
+Terminal 2 (Vite SPA on `:5173`):
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+### Run Tests & Checks
 
 ```bash
+# Backend (set PAYSPLIT_TEST_DATABASE_URL to a *_test Postgres DB to run TestPG_* suites)
 cd backend
+gofmt -l .
+go vet ./...
 go test -race -count=1 ./...
+
+# Frontend
+cd frontend
+npm run lint
+npm run build
+npm test
 ```
 
-For PostgreSQL integration tests, set `PAYSPLIT_TEST_DATABASE_URL` pointing to a `*_test` database on localhost.
+For production deployment steps (Supabase RLS/auth URLs, Render, Vercel CSP, Monnify webhooks, and GitHub Actions CI/sweep), see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [docs/openapi.yaml](docs/openapi.yaml).
 
-## Frontend Phase Security Note
+## Demo & Links
 
-The API server sends strict API security headers (`X-Content-Type-Options`, `Content-Security-Policy: default-src 'none'`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options: DENY`, `Cache-Control: no-store` on `/api/v1/*`, and conditional HSTS in production).
+- **Live Web App**: `TODO: add deployed Vercel URL`
+- **API Base URL**: `TODO: add deployed Render URL`
+- **Demo Video**: `TODO: add walkthrough video URL`
 
-**Frontend Phase Task:** When deploying the web frontend (Vercel / Netlify / Render), the frontend host must also configure its own security headers and a frontend `Content-Security-Policy` in its hosting config file (e.g., `vercel.json` or `netlify.toml`).
+## Known Limitations and Honest Notes
 
-## Payment Provider Selection (`PAYMENT_PROVIDER=monnify|hepaid`)
+- **Monnify sandbox pay-in simulator**: Monnify's sandbox pay-in simulator is unavailable upstream (support ticket `240395`). A clearly labelled admin **Simulated (sandbox)** pay-in (`POST /api/v1/admin/simulate-payin`, disabled in `MONNIFY_ENV=live`) covers sandbox demos, while the real webhook + polling credit path is implemented and tested against an `httptest` test double.
+- **HePaid adapter**: Implemented and tested against a test double, but not live-verified because HePaid's developer console is invitation-only and returned `401`.
+- **KYC verification**: Integrated with Dojah (`internal/provider/dojah`) and tested against a test double. When Dojah sandbox keys are unavailable, `ENABLE_MANUAL_KYC_REVIEW=true` (permitted only in sandbox provider mode) routes submissions to an audited admin review queue.
+- **PDF statements**: Out of scope; CSV statements and browser-printable receipts (`/receipts/:id`) are supported.
 
-- **Monnify (primary live/sandbox provider):** Set `PAYMENT_PROVIDER=monnify` along with `MONNIFY_BASE_URL`, `MONNIFY_API_KEY`, `MONNIFY_SECRET_KEY`, `MONNIFY_CONTRACT_CODE`, `MONNIFY_SOURCE_ACCOUNT`, and `MONNIFY_ENV` (`sandbox` or `live`).
-- **Sandbox unsigned-webhook design:** Monnify does not send `monnify-signature` in sandbox mode. When `MONNIFY_ENV=sandbox`, `POST /webhooks/monnify` never trusts the webhook payload directly—it treats the payload as a hint only and verifies the transaction (`GET /api/v2/merchant/transactions/query`) or transfer (`GET /api/v2/disbursements/single/summary`) through the Monnify API before persisting or splitting. In `live` mode, `monnify-signature` (HMAC-SHA512 lowercase hex) is strictly verified and invalid signatures are rejected with `400`.
-- **Polling fallback:** Both Monnify and HePaid support first-class polling through `POST /internal/jobs/sweep` and `cmd/sweep`, interchangeable with webhooks.
-- **Why HePaid remains:** `internal/provider/hepaid` stays wired behind the same vendor-neutral `service` ports (`PAYMENT_PROVIDER=hepaid`) as a secondary adapter.
-- **KYC Verification (Dojah):** `POST /api/v1/kyc/start` uses `DOJAH_BASE_URL` (`https://sandbox.dojah.io` in sandbox), `DOJAH_APP_ID`, and `DOJAH_PRIVATE_KEY` (`Authorization: <private_key>` without `Bearer`, plus `AppId`). It runs liveness (`POST /api/v1/ml/liveness`) and BVN/NIN selfie verification (`POST /api/v1/kyc/bvn/verify` or `/api/v1/kyc/nin/verify`), loosely matches the returned name against the user's profile, and optionally provisions the Monnify salary account in the same request. Sandbox test values from Dojah docs: BVN `22222222222`, NIN `70123456789` (never hardcoded in application code). If Dojah keys are unset and `ENABLE_MANUAL_KYC_REVIEW=true` (sandbox/dev only), submissions are recorded as `in_review` (`Pending review`) for admin approval via `/api/v1/admin/kyc/*`.
-- **Receipts & Statements:** `GET /api/v1/transactions/{id}/receipt` returns structured receipt JSON for frontend printing; `GET /api/v1/statements?format=csv` streams a formula-sanitized CSV with a reconciling totals row (server-side PDF generation is out of scope).
-- **Deployment:** See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for Supabase, Render, Vercel, and Monnify setup.
-- **Sandbox Pay-In Limitation (Support Ticket 240395):** Monnify's sandbox pay-in simulator is currently unavailable. To allow end-to-end sandbox testing of automatic splits without altering the real credit/webhook/polling path, set `MONNIFY_ENV=sandbox` and `ENABLE_SIMULATED_PAYINS=true` to enable `POST /api/v1/admin/simulate-payin` (admin-only, audited, `Idempotency-Key` supported, `SIM-<uuid>` reference, labeled `Simulated (sandbox)` in dashboard/transactions, excluded from provider fee reconciliation). The server refuses to start if `ENABLE_SIMULATED_PAYINS=true` with `MONNIFY_ENV=live`, and returns `404` when disabled. Neither `/api/v1/admin/simulate-payin` nor dev-only `/dev/simulate-payin` is a provider integration.
+## FAQ
 
-## HePaid Webhooks & Polling Fallback
+1. **Why are balances stored in integer kobo instead of Naira decimals?**  
+   Floating-point arithmetic introduces rounding drift. Integer `int64` kobo and basis points keep every ledger entry exact and auditable.
+2. **Can `ENABLE_MANUAL_KYC_REVIEW` or `ENABLE_SIMULATED_PAYINS` be enabled with real money?**  
+   No. Startup config validation rejects both flags whenever the payment provider is configured for `live` mode.
+3. **What happens if a salary deposit triggers a payout while the bank provider times out?**  
+   Transfers stay in `pending`/`processing` with funds reserved and are reconciled by polling (`GET` transfer status) before any retry—never blindly retried or marked failed prematurely.
 
-- **Public HTTPS required for webhooks (even in test mode):** HePaid refuses `localhost` and private IP addresses when registering webhook endpoints. For local development with webhooks, expose the backend via a public HTTPS tunnel (e.g. Cloudflare Tunnel or ngrok) pointing to `POST /webhooks/hepaid` and set `HEPAID_WEBHOOK_SECRET` (`whsec_...`).
-- **Polling-first fallback:** `HEPAID_WEBHOOK_SECRET` is optional. If it is unset, `POST /webhooks/hepaid` returns `404` (unsigned events are never accepted), the server logs a startup warning, and all incoming credits and transfer outcomes are reconciled via polling.
-- **Sweeper job (`POST /internal/jobs/sweep` and `cmd/sweep`):** An external scheduler (such as GitHub Actions cron or a free uptime pinger) can call `POST /internal/jobs/sweep` with header `X-Sweep-Secret: <SWEEP_SECRET>`, or run `go run ./cmd/sweep`. The sweeper is idempotent and processes pending webhook events, submits pending transfers, polls stuck processing transfers, polls active virtual-account credits, and records ledger reconciliation status.
+## Future Work
 
-## Frontend Setup (`./frontend`)
+- Live Monnify and Dojah sandbox/production smoke verification once upstream simulator and keys are active.
+- Server-side generated PDF statements if offline archival PDFs are required.
+- Multi-currency wallet support beyond NGN.
+- Scheduled recurring wallet-to-wallet rules.
+- Automated Playwright end-to-end browser suite in CI.
 
-1. Copy `.env.example` values into `frontend/.env.local` using **public** values only:
-   - `VITE_API_BASE_URL` (e.g. `http://localhost:8080`)
-   - `VITE_SUPABASE_URL`
-   - `VITE_SUPABASE_PUBLISHABLE_KEY`
-2. Install dependencies and run scripts (requires Node.js 20.19+ / 22+ / 24+):
-   - `npm install`
-   - `npm run dev` — start Vite dev server (`http://localhost:5173`)
-   - `npm run lint` — run ESLint
-   - `npm run build` — TypeScript check + production Vite bundle (`dist/`, sourcemaps disabled)
-   - `npm test` — run Vitest + Testing Library unit tests
+## Author & License
 
-### Running Backend + Frontend Together & CORS Origins
-
-1. Start the Go backend on port `8080` (with `CORS_ALLOWED_ORIGINS=http://localhost:5173`):
-   ```bash
-   cd backend
-   APP_ENV=development PORT=8080 CORS_ALLOWED_ORIGINS=http://localhost:5173 DATABASE_URL="postgres://..." SUPABASE_URL="https://<project>.supabase.co" go run ./cmd/api
-   ```
-2. Start the Vite frontend on port `5173` (pointing `VITE_API_BASE_URL=http://localhost:8080` in `frontend/.env.local`):
-   ```bash
-   cd frontend
-   npm run dev
-   ```
-3. **Allowed CORS origins on the backend**:
-   - Local development: `http://localhost:5173` (and `http://127.0.0.1:5173` if used)
-   - Production: your exact deployed frontend origin (e.g. `https://app.paysplit.example` / Vercel domain), never `*`.
+- **Richard Pereama Obodo** — GitHub: [Sus-Nexus07](https://github.com/Sus-Nexus07) · LinkedIn: [linkedin.com/in/richard-obodo-9195723b4](https://www.linkedin.com/in/richard-obodo-9195723b4)
+- Licensed under the [MIT License](LICENSE).
