@@ -767,6 +767,11 @@ func (o *PaymentOrchestrator) RunSweep(ctx context.Context) (SweepResult, error)
 		}
 	}
 
+	// (d.5) Drain due email jobs off the request path.
+	if o.emailSender != nil {
+		ProcessDueEmails(ctx, o.store, o.emailSender, o.logger, 25, 30*time.Second)
+	}
+
 	// (e) Reconcile ledger and record sweep run.
 	if err := o.store.WithTx(ctx, func(tx repository.TxStore) error {
 		rep, err := tx.ReconcileLedger(ctx)

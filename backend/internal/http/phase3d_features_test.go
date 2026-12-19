@@ -174,9 +174,10 @@ func TestManualKYCFallback_Receipts_Statements_And_EmailDispatch(t *testing.T) {
 		t.Fatalf("CSV totals row mismatch: got %v, summed=%d", totalsRow, sumKobo)
 	}
 
-	// 4. Email dedupe & failure resilience
+	// 4. Email dedupe & async worker delivery
 	service.DispatchEmail(ctx, store, emailer, logger, userID, "dedupe-k1", "salary_received", "Sub", "Head", []string{"<b>hi</b>"}, false)
 	service.DispatchEmail(ctx, store, emailer, logger, userID, "dedupe-k1", "salary_received", "Sub", "Head", []string{"<b>hi</b>"}, false)
+	service.ProcessDueEmails(ctx, store, emailer, logger, 20, time.Millisecond)
 	emailer.mu.Lock()
 	sentCount := len(emailer.sent)
 	emailer.mu.Unlock()
@@ -188,6 +189,7 @@ func TestManualKYCFallback_Receipts_Statements_And_EmailDispatch(t *testing.T) {
 	emailer.failErr = errors.New("smtp down")
 	emailer.mu.Unlock()
 	service.DispatchEmail(ctx, store, emailer, logger, userID, "dedupe-k2", "failed_transfer_alert", "Fail", "Fail", []string{"reason"}, true)
+	service.ProcessDueEmails(ctx, store, emailer, logger, 20, time.Millisecond)
 
 	// 5. GET /api/v1/status exposes mode object
 	statusReq := httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
