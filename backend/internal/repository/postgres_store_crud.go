@@ -1089,6 +1089,37 @@ func (t *postgresTx) ReconcileLedger(ctx context.Context) (domain.Reconciliation
 	}
 
 	report.MismatchCount = len(report.Findings)
+
+	// Surface any transfers awaiting OTP authorization as informational reconciliation findings.
+	authRows, err := t.tx.Query(ctx, `
+		SELECT id, user_id, amount_kobo, failure_reason
+		FROM transfers
+		WHERE status = 'pending' AND sub_status = 'awaiting_authorization'
+		ORDER BY created_at ASC
+	`)
+	if err != nil {
+		return report, mapPGError(err)
+	}
+	defer authRows.Close()
+	for authRows.Next() {
+		var trID, uID, note string
+		var amt int64
+		if err := authRows.Scan(&trID, &uID, &amt, &note); err != nil {
+			return report, mapPGError(err)
+		}
+		report.Findings = append(report.Findings, domain.ReconciliationFinding{
+			UserID:        uID,
+			TransferID:    trID,
+			WalletType:    "transfer",
+			Field:         "awaiting_authorization",
+			LedgerKobo:    domain.Kobo(amt),
+			ProjectedKobo: domain.Kobo(amt),
+			Note:          note,
+		})
+	}
+	if err := authRows.Err(); err != nil {
+		return report, mapPGError(err)
+	}
 	return report, nil
 }
 
@@ -1239,14 +1270,14 @@ func (t *postgresTx) GetTransferByProviderRef(ctx context.Context, provider, pro
 	err := t.tx.QueryRow(ctx, `
 		SELECT id, user_id, pay_cycle_id, beneficiary_id, split_rule_id, amount_kobo,
 		       idempotency_key, provider, provider_reference, fee_kobo, attempt_count, next_retry_at,
-		       status, failure_reason, initiated_at, completed_at, created_at, updated_at
+		       status, sub_status, failure_reason, initiated_at, completed_at, created_at, updated_at
 		FROM transfers
 		WHERE provider = $1 AND provider_reference = $2
 		FOR UPDATE
 	`, provider, providerRef).Scan(
 		&tr.ID, &tr.UserID, &tr.PayCycleID, &tr.BeneficiaryID, &splitRuleID, &amountKobo,
 		&tr.IdempotencyKey, &tr.Provider, &pRef, &feeKobo, &tr.AttemptCount, &tr.NextRetryAt,
-		&status, &tr.FailureReason, &tr.InitiatedAt, &tr.CompletedAt, &tr.CreatedAt, &tr.UpdatedAt,
+		&status, &tr.SubStatus, &tr.FailureReason, &tr.InitiatedAt, &tr.CompletedAt, &tr.CreatedAt, &tr.UpdatedAt,
 	)
 	if err != nil {
 		return domain.Transfer{}, mapPGError(err)
@@ -1266,9 +1297,9 @@ func (t *postgresTx) ClaimPendingTransfers(ctx context.Context, limit int) ([]do
 	rows, err := t.tx.Query(ctx, `
 		SELECT id, user_id, pay_cycle_id, beneficiary_id, split_rule_id, amount_kobo,
 		       idempotency_key, provider, provider_reference, fee_kobo, attempt_count, next_retry_at,
-		       status, failure_reason, initiated_at, completed_at, created_at, updated_at
+		       status, sub_status, failure_reason, initiated_at, completed_at, created_at, updated_at
 		FROM transfers
-		WHERE status = 'pending' AND (next_retry_at IS NULL OR next_retry_at <= NOW())
+		WHERE status = 'pending' AND sub_status <> 'awaiting_authorization' AND (next_retry_at IS NULL OR next_retry_at <= NOW())
 		ORDER BY created_at ASC, id ASC
 		LIMIT $1
 		FOR UPDATE SKIP LOCKED
@@ -1287,7 +1318,7 @@ func (t *postgresTx) ListProcessingTransfers(ctx context.Context, limit int) ([]
 	rows, err := t.tx.Query(ctx, `
 		SELECT id, user_id, pay_cycle_id, beneficiary_id, split_rule_id, amount_kobo,
 		       idempotency_key, provider, provider_reference, fee_kobo, attempt_count, next_retry_at,
-		       status, failure_reason, initiated_at, completed_at, created_at, updated_at
+		       status, sub_status, failure_reason, initiated_at, completed_at, created_at, updated_at
 		FROM transfers
 		WHERE status = 'processing'
 		ORDER BY updated_at ASC, id ASC
@@ -1314,7 +1345,7 @@ func scanTransfersRows(rows interface {
 		if err := rows.Scan(
 			&tr.ID, &tr.UserID, &tr.PayCycleID, &tr.BeneficiaryID, &splitRuleID, &amountKobo,
 			&tr.IdempotencyKey, &tr.Provider, &pRef, &feeKobo, &tr.AttemptCount, &tr.NextRetryAt,
-			&status, &tr.FailureReason, &tr.InitiatedAt, &tr.CompletedAt, &tr.CreatedAt, &tr.UpdatedAt,
+			&status, &tr.SubStatus, &tr.FailureReason, &tr.InitiatedAt, &tr.CompletedAt, &tr.CreatedAt, &tr.UpdatedAt,
 		); err != nil {
 			return nil, mapPGError(err)
 		}

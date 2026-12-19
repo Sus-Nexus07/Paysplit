@@ -206,6 +206,7 @@ type Transfer struct {
 	AttemptCount      int
 	NextRetryAt       *time.Time
 	Status            TransferStatus
+	SubStatus         string
 	FailureReason     string
 	InitiatedAt       *time.Time
 	CompletedAt       *time.Time
@@ -351,11 +352,13 @@ type IdempotencyRecord struct {
 type ReconciliationFinding struct {
 	UserID         string `json:"user_id"`
 	WalletID       string `json:"wallet_id,omitempty"`
+	TransferID     string `json:"transfer_id,omitempty"`
 	WalletType     string `json:"wallet_type"`
 	Field          string `json:"field"`
 	LedgerKobo     Kobo   `json:"ledger_kobo"`
 	ProjectedKobo  Kobo   `json:"projected_kobo"`
 	DifferenceKobo Kobo   `json:"difference_kobo"`
+	Note           string `json:"note,omitempty"`
 }
 
 // ReconciliationReport summarizes a full ledger-to-projection reconciliation pass.

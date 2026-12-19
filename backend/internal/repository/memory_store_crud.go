@@ -771,6 +771,19 @@ func (t *memoryTx) ReconcileLedger(_ context.Context) (domain.ReconciliationRepo
 	}
 
 	report.MismatchCount = len(report.Findings)
+	for _, tr := range t.state.transfers {
+		if tr.Status == domain.TransferPending && tr.SubStatus == "awaiting_authorization" {
+			report.Findings = append(report.Findings, domain.ReconciliationFinding{
+				UserID:        tr.UserID,
+				TransferID:    tr.ID,
+				WalletType:    "transfer",
+				Field:         "awaiting_authorization",
+				LedgerKobo:    tr.AmountKobo,
+				ProjectedKobo: tr.AmountKobo,
+				Note:          tr.FailureReason,
+			})
+		}
+	}
 	return report, nil
 }
 
@@ -860,7 +873,7 @@ func (t *memoryTx) ClaimPendingTransfers(_ context.Context, limit int) ([]domain
 	now := time.Now().UTC()
 	var out []domain.Transfer
 	for _, tr := range t.state.transfers {
-		if tr.Status != domain.TransferPending {
+		if tr.Status != domain.TransferPending || tr.SubStatus == "awaiting_authorization" {
 			continue
 		}
 		if tr.NextRetryAt != nil && tr.NextRetryAt.After(now) {

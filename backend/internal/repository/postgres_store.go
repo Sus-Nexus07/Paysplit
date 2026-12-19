@@ -403,7 +403,7 @@ func (t *postgresTx) GetTransfer(ctx context.Context, transferID string) (domain
 	return t.scanTransfer(ctx, `
 		SELECT id, user_id, pay_cycle_id, beneficiary_id, split_rule_id, amount_kobo,
 		       idempotency_key, provider, provider_reference, fee_kobo, attempt_count, next_retry_at,
-		       status, failure_reason, initiated_at, completed_at, created_at, updated_at
+		       status, sub_status, failure_reason, initiated_at, completed_at, created_at, updated_at
 		FROM transfers
 		WHERE id = $1
 		FOR UPDATE
@@ -414,7 +414,7 @@ func (t *postgresTx) GetTransferByIdempotencyKey(ctx context.Context, idempotenc
 	return t.scanTransfer(ctx, `
 		SELECT id, user_id, pay_cycle_id, beneficiary_id, split_rule_id, amount_kobo,
 		       idempotency_key, provider, provider_reference, fee_kobo, attempt_count, next_retry_at,
-		       status, failure_reason, initiated_at, completed_at, created_at, updated_at
+		       status, sub_status, failure_reason, initiated_at, completed_at, created_at, updated_at
 		FROM transfers
 		WHERE idempotency_key = $1
 	`, idempotencyKey)
@@ -428,7 +428,7 @@ func (t *postgresTx) scanTransfer(ctx context.Context, query string, arg any) (d
 	err := t.tx.QueryRow(ctx, query, arg).Scan(
 		&tr.ID, &tr.UserID, &tr.PayCycleID, &tr.BeneficiaryID, &splitRuleID, &amountKobo,
 		&tr.IdempotencyKey, &tr.Provider, &providerRef, &feeKobo, &tr.AttemptCount, &tr.NextRetryAt,
-		&status, &tr.FailureReason, &tr.InitiatedAt, &tr.CompletedAt, &tr.CreatedAt, &tr.UpdatedAt,
+		&status, &tr.SubStatus, &tr.FailureReason, &tr.InitiatedAt, &tr.CompletedAt, &tr.CreatedAt, &tr.UpdatedAt,
 	)
 	if err != nil {
 		return domain.Transfer{}, mapPGError(err)
@@ -464,10 +464,10 @@ func (t *postgresTx) UpdateTransfer(ctx context.Context, transfer domain.Transfe
 	tag, err := t.tx.Exec(ctx, `
 		UPDATE transfers
 		SET provider_reference = $1, fee_kobo = $2, attempt_count = $3, next_retry_at = $4,
-		    status = $5, failure_reason = $6, initiated_at = $7, completed_at = $8, updated_at = NOW()
-		WHERE id = $9 AND user_id = $10
+		    status = $5, sub_status = $6, failure_reason = $7, initiated_at = $8, completed_at = $9, updated_at = NOW()
+		WHERE id = $10 AND user_id = $11
 	`, nullableText(transfer.ProviderReference), int64(transfer.FeeKobo), transfer.AttemptCount, transfer.NextRetryAt,
-		string(transfer.Status), transfer.FailureReason, transfer.InitiatedAt, transfer.CompletedAt,
+		string(transfer.Status), transfer.SubStatus, transfer.FailureReason, transfer.InitiatedAt, transfer.CompletedAt,
 		transfer.ID, transfer.UserID,
 	)
 	if err != nil {

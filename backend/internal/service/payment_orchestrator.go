@@ -277,6 +277,15 @@ func (o *PaymentOrchestrator) ApplyTransferOutcome(
 	feeKobo domain.Kobo,
 	failureReason string,
 ) error {
+	return o.ApplyTransferOutcomeWithSubStatus(ctx, provider, transferRef, outcomeStatus, "", providerRef, feeKobo, failureReason)
+}
+
+func (o *PaymentOrchestrator) ApplyTransferOutcomeWithSubStatus(
+	ctx context.Context,
+	provider, transferRef, outcomeStatus, subStatus, providerRef string,
+	feeKobo domain.Kobo,
+	failureReason string,
+) error {
 	var tr domain.Transfer
 	err := o.store.WithTx(ctx, func(tx repository.TxStore) error {
 		t, err := tx.GetTransfer(ctx, transferRef)
@@ -346,6 +355,25 @@ func (o *PaymentOrchestrator) ApplyTransferOutcome(
 			return err
 		}
 		return o.payCycleSvc.ReverseTransfer(ctx, tr.ID, failureReason)
+	case "pending":
+		if subStatus == "awaiting_authorization" {
+			return o.store.WithTx(ctx, func(tx repository.TxStore) error {
+				cur, err := tx.GetTransfer(ctx, tr.ID)
+				if err != nil {
+					return err
+				}
+				if cur.Status == domain.TransferSuccess || cur.Status == domain.TransferFailed || cur.Status == domain.TransferReversed {
+					return nil
+				}
+				cur.Status = domain.TransferPending
+				cur.SubStatus = "awaiting_authorization"
+				cur.NextRetryAt = nil
+				if failureReason != "" {
+					cur.FailureReason = failureReason
+				}
+				return tx.UpdateTransfer(ctx, cur)
+			})
+		}
 	case "processing":
 		return o.store.WithTx(ctx, func(tx repository.TxStore) error {
 			cur, err := tx.GetTransfer(ctx, tr.ID)
@@ -513,7 +541,7 @@ func (o *PaymentOrchestrator) ProcessPendingTransfers(ctx context.Context, limit
 				pollRes, pollErr := o.transferExec.GetTransfer(ctx, tr.ID)
 				if pollErr == nil {
 					o.recordAttempt(ctx, tr, pollRes.Status, pollRes.ProviderReference, pollRes.FeeKobo, "", pollRes.FailureReason)
-					_ = o.ApplyTransferOutcome(ctx, o.providerName, tr.ID, pollRes.Status, pollRes.ProviderReference, pollRes.FeeKobo, pollRes.FailureReason)
+					_ = o.ApplyTransferOutcomeWithSubStatus(ctx, o.providerName, tr.ID, pollRes.Status, pollRes.SubStatus, pollRes.ProviderReference, pollRes.FeeKobo, pollRes.FailureReason)
 				} else {
 					o.recordAttempt(ctx, tr, "uncertain", "", 0, "ambiguous_outcome", err.Error())
 				}
@@ -527,7 +555,7 @@ func (o *PaymentOrchestrator) ProcessPendingTransfers(ctx context.Context, limit
 		}
 
 		o.recordAttempt(ctx, tr, res.Status, res.ProviderReference, res.FeeKobo, "", res.FailureReason)
-		_ = o.ApplyTransferOutcome(ctx, o.providerName, tr.ID, res.Status, res.ProviderReference, res.FeeKobo, res.FailureReason)
+		_ = o.ApplyTransferOutcomeWithSubStatus(ctx, o.providerName, tr.ID, res.Status, res.SubStatus, res.ProviderReference, res.FeeKobo, res.FailureReason)
 	}
 	return submitted, nil
 }
@@ -642,7 +670,7 @@ func (o *PaymentOrchestrator) RunSweep(ctx context.Context) (SweepResult, error)
 					continue
 				}
 				res.TransfersPolled++
-				_ = o.ApplyTransferOutcome(ctx, o.providerName, tr.ID, pollRes.Status, pollRes.ProviderReference, pollRes.FeeKobo, pollRes.FailureReason)
+				_ = o.ApplyTransferOutcomeWithSubStatus(ctx, o.providerName, tr.ID, pollRes.Status, pollRes.SubStatus, pollRes.ProviderReference, pollRes.FeeKobo, pollRes.FailureReason)
 			}
 		}
 	}

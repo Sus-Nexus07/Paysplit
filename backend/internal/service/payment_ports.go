@@ -65,6 +65,7 @@ type ProviderTransferInput struct {
 type ProviderTransferResult struct {
 	ProviderReference string
 	Status            string // "pending", "processing", "success", "failed", "reversed"
+	SubStatus         string // e.g. "awaiting_authorization"
 	FeeKobo           domain.Kobo
 	FailureReason     string
 }
