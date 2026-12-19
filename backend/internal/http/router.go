@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/config"
+	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider/monnify"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/service"
 )
 
@@ -17,11 +18,12 @@ type DBPinger interface {
 
 // RouterDeps holds optional dependencies for constructing the HTTP router.
 type RouterDeps struct {
-	APIService   *service.APIService
-	PayCycleSvc  *service.PayCycleService
-	Orchestrator *service.PaymentOrchestrator
-	DBPinger     DBPinger
-	AuthConfig   *AuthConfig
+	APIService    *service.APIService
+	PayCycleSvc   *service.PayCycleService
+	Orchestrator  *service.PaymentOrchestrator
+	MonnifyClient *monnify.Client
+	DBPinger      DBPinger
+	AuthConfig    *AuthConfig
 }
 
 func NewRouter(cfg config.Config, logger *slog.Logger, payCycleSvc *service.PayCycleService) http.Handler {
@@ -76,6 +78,12 @@ func NewRouterWithDeps(cfg config.Config, logger *slog.Logger, deps RouterDeps) 
 		h := &apiHandlers{
 			svc:                    deps.APIService,
 			orchestrator:           deps.Orchestrator,
+			monnifyClient:          deps.MonnifyClient,
+			monnifySecretKey:       cfg.MonnifySecretKey,
+			monnifyEnv:             cfg.MonnifyEnv,
+			monnifyAllowedIPs:      cfg.MonnifyWebhookAllowIP,
+			appEnv:                 cfg.AppEnv,
+			trustedProxyCount:      cfg.TrustedProxyCount,
 			webhookSecret:          cfg.HePaidWebhookSecret,
 			sweepSecret:            cfg.SweepSecret,
 			pollingIntervalSeconds: cfg.PollingIntervalSeconds,
@@ -148,8 +156,9 @@ func NewRouterWithDeps(cfg config.Config, logger *slog.Logger, deps RouterDeps) 
 			mux.Handle("POST /dev/simulate-payin", protectSensitive(h.devSimulatePayIn))
 		}
 
-		// Public provider webhook (returns 404 when HEPAID_WEBHOOK_SECRET is unset)
+		// Public provider webhooks
 		mux.HandleFunc("POST /webhooks/hepaid", h.handleHePaidWebhook)
+		mux.HandleFunc("POST /webhooks/monnify", h.handleMonnifyWebhook)
 
 		// Internal sweeper job endpoint (protected by X-Sweep-Secret; returns 404 when unset)
 		mux.HandleFunc("POST /internal/jobs/sweep", h.handleSweepJob)

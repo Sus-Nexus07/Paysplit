@@ -9,6 +9,7 @@ import (
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/config"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/domain"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider/hepaid"
+	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider/monnify"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/repository"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/service"
 )
@@ -42,33 +43,55 @@ func main() {
 	}
 	payCycleSvc := service.NewPayCycleServiceWithLimits(store, limits)
 
-	var adapter *hepaid.ServiceAdapter
-	if cfg.HePaidBaseURL != "" && cfg.HePaidSecretKey != "" {
-		hpClient, err := hepaid.NewClient(hepaid.Config{
-			BaseURL:       cfg.HePaidBaseURL,
-			SecretKey:     cfg.HePaidSecretKey,
-			WebhookSecret: cfg.HePaidWebhookSecret,
-		})
-		if err != nil {
-			logger.Error("failed to initialize HePaid client", "error", err)
-			os.Exit(1)
-		}
-		adapter = hepaid.NewServiceAdapter(hpClient)
+	deps := service.PaymentOrchestratorDeps{
+		Store:        store,
+		PayCycleSvc:  payCycleSvc,
+		Limits:       limits,
+		ProviderName: cfg.PaymentProvider,
 	}
 
-	deps := service.PaymentOrchestratorDeps{
-		Store:         store,
-		PayCycleSvc:   payCycleSvc,
-		Limits:        limits,
-		ProviderName:  "hepaid",
-		WebhookParser: hepaid.ParseServiceWebhookEvent,
-	}
-	if adapter != nil {
-		deps.Provisioner = adapter
-		deps.CreditPoller = adapter
-		deps.TransferExec = adapter
-		deps.AccountLookup = adapter
-		deps.BankDir = adapter
+	switch cfg.PaymentProvider {
+	case "monnify":
+		if cfg.MonnifyBaseURL != "" && cfg.MonnifyAPIKey != "" && cfg.MonnifySecretKey != "" && cfg.MonnifyContractCode != "" {
+			mc, err := monnify.NewClient(monnify.Config{
+				BaseURL:       cfg.MonnifyBaseURL,
+				APIKey:        cfg.MonnifyAPIKey,
+				SecretKey:     cfg.MonnifySecretKey,
+				ContractCode:  cfg.MonnifyContractCode,
+				SourceAccount: cfg.MonnifySourceAccount,
+				Env:           monnify.Env(cfg.MonnifyEnv),
+			})
+			if err != nil {
+				logger.Error("failed to initialize Monnify client", "error", err)
+				os.Exit(1)
+			}
+			adapter := monnify.NewServiceAdapter(mc)
+			deps.Provisioner = adapter
+			deps.CreditPoller = adapter
+			deps.TransferExec = adapter
+			deps.AccountLookup = adapter
+			deps.BankDir = adapter
+			deps.WebhookParser = monnify.ParseServiceWebhookEvent
+		}
+	case "hepaid":
+		if cfg.HePaidBaseURL != "" && cfg.HePaidSecretKey != "" {
+			hpClient, err := hepaid.NewClient(hepaid.Config{
+				BaseURL:       cfg.HePaidBaseURL,
+				SecretKey:     cfg.HePaidSecretKey,
+				WebhookSecret: cfg.HePaidWebhookSecret,
+			})
+			if err != nil {
+				logger.Error("failed to initialize HePaid client", "error", err)
+				os.Exit(1)
+			}
+			adapter := hepaid.NewServiceAdapter(hpClient)
+			deps.Provisioner = adapter
+			deps.CreditPoller = adapter
+			deps.TransferExec = adapter
+			deps.AccountLookup = adapter
+			deps.BankDir = adapter
+			deps.WebhookParser = hepaid.ParseServiceWebhookEvent
+		}
 	}
 
 	orchestrator := service.NewPaymentOrchestrator(deps)

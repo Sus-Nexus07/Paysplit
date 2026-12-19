@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/domain"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider/hepaid"
+	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider/monnify"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/repository"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/service"
 )
@@ -22,6 +24,12 @@ import (
 type apiHandlers struct {
 	svc                    *service.APIService
 	orchestrator           *service.PaymentOrchestrator
+	monnifyClient          *monnify.Client
+	monnifySecretKey       string
+	monnifyEnv             string
+	monnifyAllowedIPs      []string
+	appEnv                 string
+	trustedProxyCount      int
 	webhookSecret          string
 	sweepSecret            string
 	pollingIntervalSeconds int
@@ -787,6 +795,148 @@ func (h *apiHandlers) handleHePaidWebhook(w http.ResponseWriter, r *http.Request
 		h.logger.Warn("webhook_processing_deferred_to_sweeper", "event_id", parsed.EventID, "event_type", parsed.EventType, "error", err)
 	}
 	w.WriteHeader(http.StatusOK)
+}
+
+func (h *apiHandlers) handleMonnifyWebhook(w http.ResponseWriter, r *http.Request) {
+	if h.orchestrator == nil {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "Endpoint not found")
+		return
+	}
+	if len(h.monnifyAllowedIPs) > 0 {
+		ip := extractWebhookClientIP(r, h.trustedProxyCount)
+		allowed := false
+		for _, candidate := range h.monnifyAllowedIPs {
+			if ip == strings.TrimSpace(candidate) {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+	}
+
+	rawBody, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBodyBytes))
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	isSandbox := strings.EqualFold(h.monnifyEnv, "sandbox")
+	if !isSandbox || h.appEnv == "production" && !isSandbox {
+		sigHeader := r.Header.Get("monnify-signature")
+		if err := monnify.VerifyWebhookSignature(rawBody, sigHeader, h.monnifySecretKey); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+	}
+
+	parsed, err := monnify.ParseServiceWebhookEvent(rawBody)
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	sigValid := !isSandbox
+	// In sandbox mode, Monnify sends no signature; never trust the body directly.
+	// Use the event only as a hint and verify via the Monnify API.
+	if isSandbox && parsed.EventType != "unknown" {
+		if h.monnifyClient == nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		switch parsed.EventType {
+		case "virtual_account.credited":
+			verified, vErr := h.monnifyClient.VerifyTransaction(r.Context(), parsed.ProviderReference)
+			if vErr != nil {
+				if h.logger != nil {
+					h.logger.Warn("monnify_sandbox_verify_tx_failed", "ref", parsed.ProviderReference, "error", vErr)
+				}
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			if !strings.EqualFold(verified.PaymentStatus, "PAID") && !strings.EqualFold(verified.PaymentStatus, "OVERPAID") {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			amtKobo, aErr := monnify.ParseNairaNumberToKobo(verified.AmountPaid)
+			if aErr != nil || amtKobo <= 0 {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			feeKobo, _ := monnify.ParseNairaNumberToKobo(verified.Fee)
+			if feeKobo == 0 && strings.TrimSpace(verified.SettlementAmount.String()) != "" {
+				if settleKobo, sErr := monnify.ParseNairaNumberToKobo(verified.SettlementAmount); sErr == nil && amtKobo > settleKobo {
+					feeKobo = amtKobo - settleKobo
+				}
+			}
+			parsed.AmountKobo = amtKobo
+			parsed.FeeKobo = feeKobo
+			parsed.Status = "confirmed"
+			sigValid = true
+
+		case "transfer.succeeded", "transfer.failed", "transfer.reversed":
+			verified, vErr := h.monnifyClient.GetSingleTransferSummary(r.Context(), parsed.TransferReference)
+			if vErr != nil {
+				if h.logger != nil {
+					h.logger.Warn("monnify_sandbox_verify_transfer_failed", "ref", parsed.TransferReference, "error", vErr)
+				}
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			switch strings.ToUpper(strings.TrimSpace(verified.Status)) {
+			case "SUCCESS", "COMPLETED":
+				parsed.EventType = "transfer.succeeded"
+				parsed.Status = "success"
+			case "FAILED", "EXPIRED":
+				parsed.EventType = "transfer.failed"
+				parsed.Status = "failed"
+			case "REVERSED":
+				parsed.EventType = "transfer.reversed"
+				parsed.Status = "reversed"
+			default:
+				// Still pending/awaiting_authorization/processing: do not apply terminal outcome.
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			feeNum := verified.Fee
+			if strings.TrimSpace(feeNum.String()) == "" {
+				feeNum = verified.TotalFee
+			}
+			parsed.FeeKobo, _ = monnify.ParseNairaNumberToKobo(feeNum)
+			parsed.ProviderReference = verified.TransactionReference
+			parsed.FailureReason = verified.TransactionDescription
+			sigValid = true
+		}
+	}
+
+	if _, err := h.orchestrator.IngestAndProcessWebhookEvent(
+		r.Context(), "monnify", parsed.EventID, parsed.EventType, sigValid, rawBody, parsed,
+	); err != nil && h.logger != nil {
+		h.logger.Warn("monnify_webhook_processing_deferred_to_sweeper", "event_id", parsed.EventID, "event_type", parsed.EventType, "error", err)
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+func extractWebhookClientIP(r *http.Request, trustedProxyCount int) string {
+	if trustedProxyCount > 0 {
+		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+			parts := strings.Split(xff, ",")
+			idx := len(parts) - trustedProxyCount
+			if idx < 0 {
+				idx = 0
+			}
+			if ip := strings.TrimSpace(parts[idx]); ip != "" {
+				return ip
+			}
+		}
+	}
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err == nil && host != "" {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
 }
 
 func (h *apiHandlers) handleSweepJob(w http.ResponseWriter, r *http.Request) {

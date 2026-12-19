@@ -35,6 +35,15 @@ type Config struct {
 	HePaidSecretKey     string
 	HePaidWebhookSecret string
 
+	PaymentProvider       string
+	MonnifyBaseURL        string
+	MonnifyAPIKey         string
+	MonnifySecretKey      string
+	MonnifyContractCode   string
+	MonnifySourceAccount  string
+	MonnifyEnv            string
+	MonnifyWebhookAllowIP []string
+
 	SweepSecret            string
 	PollingIntervalSeconds int
 
@@ -121,6 +130,14 @@ func Load() (Config, error) {
 		HePaidBaseURL:          strings.TrimSpace(os.Getenv("HEPAID_BASE_URL")),
 		HePaidSecretKey:        strings.TrimSpace(os.Getenv("HEPAID_SECRET_KEY")),
 		HePaidWebhookSecret:    strings.TrimSpace(os.Getenv("HEPAID_WEBHOOK_SECRET")),
+		PaymentProvider:        strings.ToLower(getEnvOrDefault("PAYMENT_PROVIDER", "monnify")),
+		MonnifyBaseURL:         strings.TrimSpace(os.Getenv("MONNIFY_BASE_URL")),
+		MonnifyAPIKey:          strings.TrimSpace(os.Getenv("MONNIFY_API_KEY")),
+		MonnifySecretKey:       strings.TrimSpace(os.Getenv("MONNIFY_SECRET_KEY")),
+		MonnifyContractCode:    strings.TrimSpace(os.Getenv("MONNIFY_CONTRACT_CODE")),
+		MonnifySourceAccount:   strings.TrimSpace(os.Getenv("MONNIFY_SOURCE_ACCOUNT")),
+		MonnifyEnv:             strings.ToLower(getEnvOrDefault("MONNIFY_ENV", "sandbox")),
+		MonnifyWebhookAllowIP:  parseOrigins(os.Getenv("MONNIFY_WEBHOOK_ALLOWED_IPS"), ""),
 		SweepSecret:            strings.TrimSpace(os.Getenv("SWEEP_SECRET")),
 		PollingIntervalSeconds: pollingInterval,
 
@@ -146,6 +163,12 @@ func (c Config) Validate() error {
 			return fmt.Errorf("wildcard CORS origin '*' is not permitted")
 		}
 	}
+	if c.PaymentProvider != "monnify" && c.PaymentProvider != "hepaid" {
+		return fmt.Errorf("PAYMENT_PROVIDER must be 'monnify' or 'hepaid', got %q", c.PaymentProvider)
+	}
+	if c.MonnifyEnv != "sandbox" && c.MonnifyEnv != "live" {
+		return fmt.Errorf("MONNIFY_ENV must be 'sandbox' or 'live', got %q", c.MonnifyEnv)
+	}
 	if c.AppEnv == "production" {
 		if c.Debug {
 			return fmt.Errorf("debug mode must be off in production")
@@ -159,11 +182,15 @@ func (c Config) Validate() error {
 		if len(c.AllowedOrigins) == 0 {
 			return fmt.Errorf("FRONTEND_ORIGIN or CORS_ALLOWED_ORIGINS is required in production")
 		}
-		if c.HePaidBaseURL == "" {
-			return fmt.Errorf("HEPAID_BASE_URL is required in production")
-		}
-		if c.HePaidSecretKey == "" {
-			return fmt.Errorf("HEPAID_SECRET_KEY is required in production")
+		switch c.PaymentProvider {
+		case "monnify":
+			if c.MonnifyBaseURL == "" || c.MonnifyAPIKey == "" || c.MonnifySecretKey == "" || c.MonnifyContractCode == "" || c.MonnifySourceAccount == "" {
+				return fmt.Errorf("MONNIFY_BASE_URL, MONNIFY_API_KEY, MONNIFY_SECRET_KEY, MONNIFY_CONTRACT_CODE, and MONNIFY_SOURCE_ACCOUNT are required in production when PAYMENT_PROVIDER=monnify")
+			}
+		case "hepaid":
+			if c.HePaidBaseURL == "" || c.HePaidSecretKey == "" {
+				return fmt.Errorf("HEPAID_BASE_URL and HEPAID_SECRET_KEY are required in production when PAYMENT_PROVIDER=hepaid")
+			}
 		}
 		if c.SweepSecret == "" {
 			return fmt.Errorf("SWEEP_SECRET is required in production")

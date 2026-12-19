@@ -19,6 +19,7 @@ func TestConfigLoad_ProductionFailFastAndDebugOff(t *testing.T) {
 	}
 
 	t.Setenv("SUPABASE_URL", "https://example.supabase.co")
+	t.Setenv("PAYMENT_PROVIDER", "hepaid")
 	if _, err := Load(); err == nil {
 		t.Fatal("expected production Load() to fail fast when HEPAID_BASE_URL / HEPAID_SECRET_KEY / SWEEP_SECRET are missing")
 	}
@@ -28,10 +29,29 @@ func TestConfigLoad_ProductionFailFastAndDebugOff(t *testing.T) {
 	t.Setenv("SWEEP_SECRET", "sweep_secret_test")
 	cfg, err := Load()
 	if err != nil {
-		t.Fatalf("expected valid production config, got %v", err)
+		t.Fatalf("expected valid production hepaid config, got %v", err)
 	}
 	if cfg.Debug {
 		t.Fatal("expected Debug to be forced false in production")
+	}
+
+	t.Setenv("PAYMENT_PROVIDER", "monnify")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected production Load() to fail fast when MONNIFY_* vars are missing")
+	}
+	t.Setenv("MONNIFY_BASE_URL", "https://sandbox.monnify.com")
+	t.Setenv("MONNIFY_API_KEY", "mk_test")
+	t.Setenv("MONNIFY_SECRET_KEY", "sk_test")
+	t.Setenv("MONNIFY_CONTRACT_CODE", "123456")
+	t.Setenv("MONNIFY_SOURCE_ACCOUNT", "9999999999")
+	t.Setenv("MONNIFY_ENV", "sandbox")
+	if _, err := Load(); err != nil {
+		t.Fatalf("expected valid production monnify config, got %v", err)
+	}
+
+	t.Setenv("PAYMENT_PROVIDER", "invalid_provider")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected invalid PAYMENT_PROVIDER to fail")
 	}
 }
 

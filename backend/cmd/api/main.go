@@ -14,6 +14,7 @@ import (
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/domain"
 	httpapi "github.com/Sus-Nexus07/Paysplit/backend/internal/http"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider/hepaid"
+	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider/monnify"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/repository"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/service"
 )
@@ -63,45 +64,85 @@ func main() {
 	payCycleSvc := service.NewPayCycleServiceWithLimits(store, limits)
 	var accountLookup service.AccountLookupPort
 	var orchestrator *service.PaymentOrchestrator
+	var monnifyClient *monnify.Client
 
-	if cfg.HePaidBaseURL != "" && cfg.HePaidSecretKey != "" {
-		hpClient, err := hepaid.NewClient(hepaid.Config{
-			BaseURL:       cfg.HePaidBaseURL,
-			SecretKey:     cfg.HePaidSecretKey,
-			WebhookSecret: cfg.HePaidWebhookSecret,
-		})
-		if err != nil {
-			logger.Error("failed to initialize HePaid client", "error", err)
-			os.Exit(1)
+	switch cfg.PaymentProvider {
+	case "monnify":
+		if cfg.MonnifyBaseURL != "" && cfg.MonnifyAPIKey != "" && cfg.MonnifySecretKey != "" && cfg.MonnifyContractCode != "" {
+			mc, err := monnify.NewClient(monnify.Config{
+				BaseURL:       cfg.MonnifyBaseURL,
+				APIKey:        cfg.MonnifyAPIKey,
+				SecretKey:     cfg.MonnifySecretKey,
+				ContractCode:  cfg.MonnifyContractCode,
+				SourceAccount: cfg.MonnifySourceAccount,
+				Env:           monnify.Env(cfg.MonnifyEnv),
+			})
+			if err != nil {
+				logger.Error("failed to initialize Monnify client", "error", err)
+				os.Exit(1)
+			}
+			monnifyClient = mc
+			adapter := monnify.NewServiceAdapter(mc)
+			accountLookup = adapter
+			orchestrator = service.NewPaymentOrchestrator(service.PaymentOrchestratorDeps{
+				Store:         store,
+				PayCycleSvc:   payCycleSvc,
+				Limits:        limits,
+				ProviderName:  "monnify",
+				Provisioner:   adapter,
+				CreditPoller:  adapter,
+				TransferExec:  adapter,
+				AccountLookup: adapter,
+				BankDir:       adapter,
+				WebhookParser: monnify.ParseServiceWebhookEvent,
+			})
+			if cfg.MonnifyEnv == "sandbox" {
+				logger.Info("monnify configured in sandbox mode: unsigned webhooks are verified via Monnify API before processing")
+			}
+		} else {
+			logger.Warn("MONNIFY_* config is incomplete; provider-backed endpoints will return 503")
 		}
-		adapter := hepaid.NewServiceAdapter(hpClient)
-		accountLookup = adapter
-		orchestrator = service.NewPaymentOrchestrator(service.PaymentOrchestratorDeps{
-			Store:         store,
-			PayCycleSvc:   payCycleSvc,
-			Limits:        limits,
-			ProviderName:  "hepaid",
-			Provisioner:   adapter,
-			CreditPoller:  adapter,
-			TransferExec:  adapter,
-			AccountLookup: adapter,
-			BankDir:       adapter,
-			WebhookParser: hepaid.ParseServiceWebhookEvent,
-		})
-		if cfg.HePaidWebhookSecret == "" {
-			logger.Warn("HEPAID_WEBHOOK_SECRET is not set; webhooks are disabled (404) and polling fallback is in use")
+	case "hepaid":
+		if cfg.HePaidBaseURL != "" && cfg.HePaidSecretKey != "" {
+			hpClient, err := hepaid.NewClient(hepaid.Config{
+				BaseURL:       cfg.HePaidBaseURL,
+				SecretKey:     cfg.HePaidSecretKey,
+				WebhookSecret: cfg.HePaidWebhookSecret,
+			})
+			if err != nil {
+				logger.Error("failed to initialize HePaid client", "error", err)
+				os.Exit(1)
+			}
+			adapter := hepaid.NewServiceAdapter(hpClient)
+			accountLookup = adapter
+			orchestrator = service.NewPaymentOrchestrator(service.PaymentOrchestratorDeps{
+				Store:         store,
+				PayCycleSvc:   payCycleSvc,
+				Limits:        limits,
+				ProviderName:  "hepaid",
+				Provisioner:   adapter,
+				CreditPoller:  adapter,
+				TransferExec:  adapter,
+				AccountLookup: adapter,
+				BankDir:       adapter,
+				WebhookParser: hepaid.ParseServiceWebhookEvent,
+			})
+			if cfg.HePaidWebhookSecret == "" {
+				logger.Warn("HEPAID_WEBHOOK_SECRET is not set; webhooks are disabled (404) and polling fallback is in use")
+			}
+		} else {
+			logger.Warn("HEPAID_BASE_URL or HEPAID_SECRET_KEY is not set; provider-backed endpoints will return 503")
 		}
-	} else {
-		logger.Warn("HEPAID_BASE_URL or HEPAID_SECRET_KEY is not set; provider-backed endpoints will return 503")
 	}
 
 	apiSvc := service.NewAPIService(store, payCycleSvc, accountLookup, limits, cfg.AppEnv)
 
 	router := httpapi.NewRouterWithDeps(cfg, logger, httpapi.RouterDeps{
-		APIService:   apiSvc,
-		PayCycleSvc:  payCycleSvc,
-		Orchestrator: orchestrator,
-		DBPinger:     pinger,
+		APIService:    apiSvc,
+		PayCycleSvc:   payCycleSvc,
+		Orchestrator:  orchestrator,
+		MonnifyClient: monnifyClient,
+		DBPinger:      pinger,
 	})
 
 	// Explicit http.Server timeouts and header limits to mitigate slowloris and unbounded header attacks.
