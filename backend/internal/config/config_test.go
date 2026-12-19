@@ -74,6 +74,21 @@ func TestConfigLoad_ProductionFailFastAndDebugOff(t *testing.T) {
 	if _, err := Load(); err == nil {
 		t.Fatal("expected ENABLE_MANUAL_KYC_REVIEW=true with MONNIFY_ENV=live to fail fast")
 	}
+
+	// Production + Monnify sandbox allows ENABLE_MANUAL_KYC_REVIEW=true even without Dojah keys.
+	t.Setenv("MONNIFY_ENV", "sandbox")
+	t.Setenv("DOJAH_APP_ID", "")
+	t.Setenv("DOJAH_PRIVATE_KEY", "")
+	cfg3, err := Load()
+	if err != nil {
+		t.Fatalf("expected production + monnify sandbox + manual kyc review to succeed, got %v", err)
+	}
+	if cfg3.Debug {
+		t.Fatal("expected Debug to remain false in production")
+	}
+	if !cfg3.EnableManualKYCReview || cfg3.PaymentEnv() != "sandbox" {
+		t.Fatalf("unexpected flags on cfg3: manual=%v paymentEnv=%s", cfg3.EnableManualKYCReview, cfg3.PaymentEnv())
+	}
 }
 
 func TestConfigValidate_RejectsWildcardCORS(t *testing.T) {

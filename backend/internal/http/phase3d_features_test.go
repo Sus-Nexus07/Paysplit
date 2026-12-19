@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
@@ -187,4 +188,27 @@ func TestManualKYCFallback_Receipts_Statements_And_EmailDispatch(t *testing.T) {
 	emailer.failErr = errors.New("smtp down")
 	emailer.mu.Unlock()
 	service.DispatchEmail(ctx, store, emailer, logger, userID, "dedupe-k2", "failed_transfer_alert", "Fail", "Fail", []string{"reason"}, true)
+
+	// 5. GET /api/v1/status exposes mode object
+	statusReq := httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
+	statusRec := httptest.NewRecorder()
+	router.ServeHTTP(statusRec, statusReq)
+	if statusRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/v1/status, got %d", statusRec.Code)
+	}
+	var statusEnv struct {
+		Data struct {
+			Mode struct {
+				PaymentEnv      string `json:"payment_env"`
+				ManualKYCReview bool   `json:"manual_kyc_review"`
+				SimulatedPayins bool   `json:"simulated_payins"`
+			} `json:"mode"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(statusRec.Body.Bytes(), &statusEnv); err != nil {
+		t.Fatalf("decode /api/v1/status: %v", err)
+	}
+	if statusEnv.Data.Mode.PaymentEnv != "sandbox" || !statusEnv.Data.Mode.ManualKYCReview {
+		t.Fatalf("unexpected /api/v1/status mode: %+v", statusEnv.Data.Mode)
+	}
 }

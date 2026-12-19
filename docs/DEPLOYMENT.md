@@ -43,7 +43,8 @@
   - `PAYMENT_PROVIDER=monnify`
   - `MONNIFY_BASE_URL=https://api.monnify.com` (or `https://sandbox.monnify.com`)
   - `MONNIFY_API_KEY`, `MONNIFY_SECRET_KEY`, `MONNIFY_CONTRACT_CODE`, `MONNIFY_SOURCE_ACCOUNT`, `MONNIFY_ENV=live` (or `sandbox`)
-  - `DOJAH_BASE_URL=https://api.dojah.io` (or `https://sandbox.dojah.io`), `DOJAH_APP_ID`, `DOJAH_PRIVATE_KEY`
+  - `DOJAH_BASE_URL=https://api.dojah.io` (or `https://sandbox.dojah.io`), `DOJAH_APP_ID`, `DOJAH_PRIVATE_KEY` (or set `ENABLE_MANUAL_KYC_REVIEW=true` when `MONNIFY_ENV=sandbox` and Dojah keys are unavailable; refused if `MONNIFY_ENV=live`)
+  - `ENABLE_SIMULATED_PAYINS=false` (may be `true` when `MONNIFY_ENV=sandbox`, even with `APP_ENV=production`; refused if `MONNIFY_ENV=live`)
   - `SWEEP_SECRET=<strong-random-secret>`
   - `SMTP_HOST=smtp.zeptomail.com`, `SMTP_PORT=587`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_FROM_NAME=PaySplit`
 - **Free-Tier Sleep Caveat**: Render free instances spin down after 15 minutes of inactivity. The `.github/workflows/sweep.yml` GitHub Action calls `POST $BACKEND_URL/internal/jobs/sweep` every 5 minutes (using repository secrets `BACKEND_URL` and `SWEEP_SECRET`), keeping pending transfers and credit polling active.

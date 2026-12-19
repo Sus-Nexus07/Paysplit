@@ -193,6 +193,15 @@ func main() {
 	apiSvc.SetManualKYCReview(cfg.EnableManualKYCReview)
 	apiSvc.SetEmailSender(emailSender, logger)
 
+	if cfg.EnableManualKYCReview || cfg.EnableSimulatedPayins {
+		logger.Warn("sandbox-only fallback flags enabled",
+			"payment_provider", cfg.PaymentProvider,
+			"payment_env", cfg.PaymentEnv(),
+			"manual_kyc_review", cfg.EnableManualKYCReview,
+			"simulated_payins", cfg.EnableSimulatedPayins,
+		)
+	}
+
 	if cfg.DojahBaseURL != "" && cfg.DojahAppID != "" && cfg.DojahPrivateKey != "" {
 		djClient, err := dojah.NewClient(dojah.Config{
 			BaseURL:    cfg.DojahBaseURL,
@@ -211,6 +220,8 @@ func main() {
 		if _, err := regionRouter.SelectVerificationProvider("NG"); err == nil {
 			apiSvc.SetKYCVerifier(djAdapter)
 		}
+	} else if cfg.EnableManualKYCReview {
+		logger.Info("DOJAH_* is not set; POST /api/v1/kyc/start will record pending manual review")
 	} else {
 		logger.Warn("DOJAH_APP_ID or DOJAH_PRIVATE_KEY is not set; POST /api/v1/kyc/start will return 503")
 	}

@@ -175,11 +175,11 @@ func (c Config) Validate() error {
 	if c.MonnifyEnv != "sandbox" && c.MonnifyEnv != "live" {
 		return fmt.Errorf("MONNIFY_ENV must be 'sandbox' or 'live', got %q", c.MonnifyEnv)
 	}
-	if c.EnableSimulatedPayins && c.MonnifyEnv != "sandbox" {
-		return fmt.Errorf("ENABLE_SIMULATED_PAYINS=true is only permitted when MONNIFY_ENV=sandbox")
+	if c.EnableSimulatedPayins && !c.IsPaymentProviderSandbox() {
+		return fmt.Errorf("ENABLE_SIMULATED_PAYINS=true is only permitted when the payment provider is in sandbox mode")
 	}
-	if c.EnableManualKYCReview && (c.AppEnv == "production" || c.MonnifyEnv == "live") {
-		return fmt.Errorf("ENABLE_MANUAL_KYC_REVIEW=true is not permitted in production or with MONNIFY_ENV=live")
+	if c.EnableManualKYCReview && !c.IsPaymentProviderSandbox() {
+		return fmt.Errorf("ENABLE_MANUAL_KYC_REVIEW=true is only permitted when the payment provider is in sandbox mode")
 	}
 	if c.AppEnv == "production" {
 		if c.Debug {
@@ -207,11 +207,31 @@ func (c Config) Validate() error {
 		if c.SweepSecret == "" {
 			return fmt.Errorf("SWEEP_SECRET is required in production")
 		}
-		if c.DojahBaseURL == "" || c.DojahAppID == "" || c.DojahPrivateKey == "" {
-			return fmt.Errorf("DOJAH_BASE_URL, DOJAH_APP_ID, and DOJAH_PRIVATE_KEY are required in production")
+		if !c.EnableManualKYCReview && (c.DojahBaseURL == "" || c.DojahAppID == "" || c.DojahPrivateKey == "") {
+			return fmt.Errorf("DOJAH_BASE_URL, DOJAH_APP_ID, and DOJAH_PRIVATE_KEY are required in production unless ENABLE_MANUAL_KYC_REVIEW=true")
 		}
 	}
 	return nil
+}
+
+// IsPaymentProviderSandbox reports whether the selected payment provider is configured in sandbox mode.
+func (c Config) IsPaymentProviderSandbox() bool {
+	switch c.PaymentProvider {
+	case "monnify":
+		return c.MonnifyEnv == "sandbox"
+	case "hepaid":
+		return !strings.HasPrefix(c.HePaidSecretKey, "hp_live_") && c.MonnifyEnv == "sandbox"
+	default:
+		return false
+	}
+}
+
+// PaymentEnv returns "sandbox" or "live" for the configured payment provider.
+func (c Config) PaymentEnv() string {
+	if c.IsPaymentProviderSandbox() {
+		return "sandbox"
+	}
+	return "live"
 }
 
 func parseOrigins(rawList, fallback string) []string {
