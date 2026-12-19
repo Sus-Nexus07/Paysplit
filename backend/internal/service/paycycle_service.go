@@ -59,6 +59,47 @@ func (s *PayCycleService) ProcessIncomingSalary(ctx context.Context, in ProcessS
 
 	var result ProcessSalaryResult
 	err := s.store.WithTx(ctx, func(tx repository.TxStore) error {
+		var txErr error
+		result, txErr = s.ProcessIncomingSalaryTx(ctx, tx, in)
+		return txErr
+	})
+	if errors.Is(err, domain.ErrDuplicatePayCycle) {
+		// Defense in depth: the previous transaction was rolled back on unique violation;
+		// open a fresh transaction to load and return the committed pay cycle.
+		var reloadErr error
+		reloadErr = s.store.WithTx(ctx, func(tx repository.TxStore) error {
+			existing, lookupErr := tx.GetPayCycleByIdempotencyKey(ctx, in.IdempotencyKey)
+			if errors.Is(lookupErr, domain.ErrNotFound) && triggerType == domain.TriggerAutomatic {
+				existing, lookupErr = tx.GetPayCycleByIncomingPayment(ctx, in.IncomingPaymentID)
+			}
+			if lookupErr != nil {
+				return lookupErr
+			}
+			result.PayCycle = existing
+			result.AlreadyProcessed = true
+			return nil
+		})
+		if reloadErr == nil {
+			return result, nil
+		}
+		return ProcessSalaryResult{}, fmt.Errorf("%w (reload failed: %v)", err, reloadErr)
+	}
+	return result, err
+}
+
+// ProcessIncomingSalaryTx executes ProcessIncomingSalary inside an existing transaction.
+func (s *PayCycleService) ProcessIncomingSalaryTx(ctx context.Context, tx repository.TxStore, in ProcessSalaryInput) (ProcessSalaryResult, error) {
+	if in.UserID == "" || in.IncomingPaymentID == "" || in.IdempotencyKey == "" {
+		return ProcessSalaryResult{}, fmt.Errorf("%w: user_id, incoming_payment_id, and idempotency_key are required", domain.ErrInvalidRule)
+	}
+
+	triggerType := in.TriggerType
+	if triggerType == "" {
+		triggerType = domain.TriggerAutomatic
+	}
+
+	var result ProcessSalaryResult
+	err := func() error {
 		// Acquire row lock on incoming_payments BEFORE checking for an existing pay cycle
 		// so concurrent workers for the same payment serialize on the row lock.
 		payment, err := tx.GetIncomingPayment(ctx, in.UserID, in.IncomingPaymentID)
@@ -388,28 +429,7 @@ func (s *PayCycleService) ProcessIncomingSalary(ctx context.Context, in ProcessS
 		result.PayCycle = cycle
 		result.Plan = plan
 		return nil
-	})
-	if errors.Is(err, domain.ErrDuplicatePayCycle) {
-		// Defense in depth: the previous transaction was rolled back on unique violation;
-		// open a fresh transaction to load and return the committed pay cycle.
-		var reloadErr error
-		reloadErr = s.store.WithTx(ctx, func(tx repository.TxStore) error {
-			existing, lookupErr := tx.GetPayCycleByIdempotencyKey(ctx, in.IdempotencyKey)
-			if errors.Is(lookupErr, domain.ErrNotFound) && triggerType == domain.TriggerAutomatic {
-				existing, lookupErr = tx.GetPayCycleByIncomingPayment(ctx, in.IncomingPaymentID)
-			}
-			if lookupErr != nil {
-				return lookupErr
-			}
-			result.PayCycle = existing
-			result.AlreadyProcessed = true
-			return nil
-		})
-		if reloadErr == nil {
-			return result, nil
-		}
-		return ProcessSalaryResult{}, fmt.Errorf("%w (reload failed: %v)", err, reloadErr)
-	}
+	}()
 	return result, err
 }
 

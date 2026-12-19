@@ -82,6 +82,7 @@ func NewRouterWithDeps(cfg config.Config, logger *slog.Logger, deps RouterDeps) 
 			monnifySecretKey:       cfg.MonnifySecretKey,
 			monnifyEnv:             cfg.MonnifyEnv,
 			monnifyAllowedIPs:      cfg.MonnifyWebhookAllowIP,
+			enableSimulatedPayins:  cfg.EnableSimulatedPayins,
 			appEnv:                 cfg.AppEnv,
 			trustedProxyCount:      cfg.TrustedProxyCount,
 			webhookSecret:          cfg.HePaidWebhookSecret,
@@ -150,6 +151,7 @@ func NewRouterWithDeps(cfg config.Config, logger *slog.Logger, deps RouterDeps) 
 		mux.Handle("GET /api/v1/admin/users/{id}", protectAdmin(h.adminGetUserDetail))
 		mux.Handle("GET /api/v1/admin/salary-transactions", protectAdmin(h.adminListSalaryTransactions))
 		mux.Handle("GET /api/v1/admin/reconciliation", protectAdmin(h.adminReconcileLedger))
+		mux.Handle("POST /api/v1/admin/simulate-payin", protectAdmin(h.adminSimulatePayIn))
 
 		// Development-only pay-in stub (returns 404 in any non-development environment)
 		if cfg.AppEnv == "development" {

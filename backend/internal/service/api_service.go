@@ -122,6 +122,8 @@ type DashboardData struct {
 	MainReservedKobo       domain.Kobo
 	PeriodLabel            string
 	SalaryReceivedKobo     domain.Kobo
+	SimulatedSalaryKobo    domain.Kobo
+	SalarySourceLabel      string
 	TotalAllocatedKobo     domain.Kobo
 	TotalWalletBalanceKobo domain.Kobo
 	RemainingSalaryKobo    domain.Kobo
@@ -204,6 +206,14 @@ func (s *APIService) GetDashboard(ctx context.Context, userID string) (Dashboard
 			return err
 		}
 		data.RecentTransactions = txs
+		for _, tr := range txs {
+			if tr.Type == "salary_received" && tr.IsSimulated && !tr.CreatedAt.Before(monthStart) {
+				data.SimulatedSalaryKobo += tr.AmountKobo
+			}
+		}
+		if data.SimulatedSalaryKobo > 0 {
+			data.SalarySourceLabel = "Simulated (sandbox)"
+		}
 
 		if profile.ExpectedSalaryDay != nil {
 			nextDate := domain.ComputeNextExpectedDate(*profile.ExpectedSalaryDay, now)
@@ -1388,6 +1398,80 @@ func (s *APIService) DevSimulatePayIn(ctx context.Context, userID string, amount
 
 	return s.payCycleSvc.ProcessIncomingSalary(ctx, ProcessSalaryInput{
 		UserID:            userID,
+		IncomingPaymentID: paymentID,
+		IdempotencyKey:    "auto:" + paymentID,
+		TriggerType:       domain.TriggerAutomatic,
+	})
+}
+
+// AdminSimulatePayIn creates a confirmed simulated incoming payment ("monnify-sandbox-simulated" / "SIM-<uuid>")
+// for a KYC-approved user with a provisioned salary account and runs the standard automatic split pipeline.
+func (s *APIService) AdminSimulatePayIn(ctx context.Context, adminID, targetUserID string, amountKobo domain.Kobo) (ProcessSalaryResult, error) {
+	var res ProcessSalaryResult
+	err := s.store.WithTx(ctx, func(tx repository.TxStore) error {
+		var txErr error
+		res, txErr = s.AdminSimulatePayInTx(ctx, tx, adminID, targetUserID, amountKobo)
+		return txErr
+	})
+	return res, err
+}
+
+func (s *APIService) AdminSimulatePayInTx(ctx context.Context, tx repository.TxStore, adminID, targetUserID string, amountKobo domain.Kobo) (ProcessSalaryResult, error) {
+	if strings.TrimSpace(targetUserID) == "" {
+		return ProcessSalaryResult{}, fmt.Errorf("%w: user_id is required", domain.ErrInvalidAmount)
+	}
+	if amountKobo <= 0 || amountKobo > domain.MaxKoboAmount {
+		return ProcessSalaryResult{}, fmt.Errorf("%w: amount_kobo must be between 1 and %d", domain.ErrInvalidAmount, domain.MaxKoboAmount)
+	}
+
+	now := time.Now().UTC()
+	paymentID := generateServiceID("inc")
+	providerRef := "SIM-" + repository.NewUUID()
+
+	profile, err := tx.GetProfile(ctx, targetUserID)
+	if err != nil {
+		return ProcessSalaryResult{}, err
+	}
+	if !profile.KYCStatus.IsApproved() {
+		return ProcessSalaryResult{}, domain.ErrKYCRequired
+	}
+	ca, err := tx.GetCollectionAccount(ctx, targetUserID)
+	if err != nil {
+		return ProcessSalaryResult{}, fmt.Errorf("%w: user must have a provisioned salary account", domain.ErrConflict)
+	}
+	if err := tx.SaveIncomingPayment(ctx, domain.IncomingPayment{
+		ID:                  paymentID,
+		UserID:              targetUserID,
+		CollectionAccountID: ca.ID,
+		Provider:            "monnify-sandbox-simulated",
+		ProviderReference:   providerRef,
+		AmountKobo:          amountKobo,
+		Currency:            "NGN",
+		Status:              "confirmed",
+		ConfirmedAt:         &now,
+		CreatedAt:           now,
+	}); err != nil {
+		return ProcessSalaryResult{}, err
+	}
+	if err := tx.CreateAuditLog(ctx, domain.AuditLog{
+		UserID:       adminID,
+		ActorType:    "user",
+		Action:       "admin_simulate_payin",
+		ResourceType: "incoming_payment",
+		ResourceID:   paymentID,
+		Metadata: map[string]any{
+			"target_user_id":     targetUserID,
+			"amount_kobo":        int64(amountKobo),
+			"provider":           "monnify-sandbox-simulated",
+			"provider_reference": providerRef,
+		},
+		CreatedAt: now,
+	}); err != nil {
+		return ProcessSalaryResult{}, err
+	}
+
+	return s.payCycleSvc.ProcessIncomingSalaryTx(ctx, tx, ProcessSalaryInput{
+		UserID:            targetUserID,
 		IncomingPaymentID: paymentID,
 		IdempotencyKey:    "auto:" + paymentID,
 		TriggerType:       domain.TriggerAutomatic,

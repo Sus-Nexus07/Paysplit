@@ -446,6 +446,11 @@ func ledgerTxToRecord(ltx domain.LedgerTransaction) domain.TransactionRecord {
 	case strings.HasPrefix(ltx.IdempotencyKey, "transfer_reverse_comp:"):
 		txType = "transfer_reversal"
 	}
+	isSim := strings.HasPrefix(ltx.Reference, "SIM-")
+	source := ""
+	if isSim {
+		source = "Simulated (sandbox)"
+	}
 	return domain.TransactionRecord{
 		ID:          ltx.ID,
 		UserID:      ltx.UserID,
@@ -454,6 +459,8 @@ func ledgerTxToRecord(ltx domain.LedgerTransaction) domain.TransactionRecord {
 		Description: ltx.Description,
 		Type:        txType,
 		Status:      "completed",
+		Source:      source,
+		IsSimulated: isSim,
 		AmountKobo:  amt,
 		Currency:    "NGN",
 		CreatedAt:   ltx.CreatedAt,
@@ -736,7 +743,7 @@ func (t *memoryTx) ReconcileLedger(_ context.Context) (domain.ReconciliationRepo
 	}
 	var expectedFees, ledgerFees domain.Kobo
 	for _, p := range t.state.incomingPayments {
-		if p.Status == "confirmed" {
+		if p.Status == "confirmed" && p.Provider != "monnify-sandbox-simulated" {
 			expectedFees += p.FeeKobo
 		}
 	}

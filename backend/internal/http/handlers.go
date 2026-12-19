@@ -28,6 +28,7 @@ type apiHandlers struct {
 	monnifySecretKey       string
 	monnifyEnv             string
 	monnifyAllowedIPs      []string
+	enableSimulatedPayins  bool
 	appEnv                 string
 	trustedProxyCount      int
 	webhookSecret          string
@@ -98,6 +99,8 @@ func (h *apiHandlers) getDashboard(w http.ResponseWriter, r *http.Request) {
 		"main_reserved_kobo":        data.MainReservedKobo,
 		"period_label":              data.PeriodLabel,
 		"salary_received_kobo":      data.SalaryReceivedKobo,
+		"simulated_salary_kobo":     data.SimulatedSalaryKobo,
+		"salary_source_label":       data.SalarySourceLabel,
 		"total_allocated_kobo":      data.TotalAllocatedKobo,
 		"total_wallet_balance_kobo": data.TotalWalletBalanceKobo,
 		"remaining_salary_kobo":     data.RemainingSalaryKobo,
@@ -980,6 +983,61 @@ func (h *apiHandlers) devSimulatePayIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteJSON(w, http.StatusOK, res)
+}
+
+func (h *apiHandlers) adminSimulatePayIn(w http.ResponseWriter, r *http.Request) {
+	if !(strings.EqualFold(h.monnifyEnv, "sandbox") && h.enableSimulatedPayins) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "Endpoint not found")
+		return
+	}
+	adminUser, _ := UserFromContext(r.Context())
+	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	rawBody, reqHash, err := readBodyAndHash(w, r)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "Invalid request payload")
+		return
+	}
+	var req struct {
+		UserID     string      `json:"user_id"`
+		AmountKobo domain.Kobo `json:"amount_kobo"`
+	}
+	if err := json.Unmarshal(rawBody, &req); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "Invalid request payload")
+		return
+	}
+	if strings.TrimSpace(req.UserID) == "" || req.AmountKobo <= 0 || req.AmountKobo > domain.MaxKoboAmount {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "user_id and positive amount_kobo are required")
+		return
+	}
+
+	statusCode, respBody, replayed, err := h.svc.RunIdempotent(r.Context(), adminUser.UserID, "POST:/api/v1/admin/simulate-payin", idemKey, reqHash, func(tx repository.TxStore) (int, []byte, error) {
+		res, err := h.svc.AdminSimulatePayInTx(r.Context(), tx, adminUser.UserID, strings.TrimSpace(req.UserID), req.AmountKobo)
+		if err != nil {
+			return 0, nil, err
+		}
+		b, err := json.Marshal(APIResponse{
+			Success: true,
+			Data: map[string]any{
+				"source":              "Simulated (sandbox)",
+				"is_simulated":        true,
+				"provider":            "monnify-sandbox-simulated",
+				"pay_cycle_id":        res.PayCycle.ID,
+				"incoming_payment_id": res.PayCycle.IncomingPaymentID,
+				"allocated_kobo":      res.PayCycle.AllocatedKobo,
+				"remaining_kobo":      res.PayCycle.UnallocatedKobo,
+				"status":              res.PayCycle.Status,
+			},
+		})
+		return http.StatusOK, b, err
+	})
+	if err != nil {
+		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
+		return
+	}
+	if replayed {
+		w.Header().Set("Idempotent-Replayed", "true")
+	}
+	writeRawJSON(w, statusCode, respBody)
 }
 
 func profileDTO(p domain.Profile) map[string]any {

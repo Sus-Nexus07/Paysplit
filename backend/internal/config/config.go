@@ -43,6 +43,7 @@ type Config struct {
 	MonnifySourceAccount  string
 	MonnifyEnv            string
 	MonnifyWebhookAllowIP []string
+	EnableSimulatedPayins bool
 
 	SweepSecret            string
 	PollingIntervalSeconds int
@@ -138,6 +139,7 @@ func Load() (Config, error) {
 		MonnifySourceAccount:   strings.TrimSpace(os.Getenv("MONNIFY_SOURCE_ACCOUNT")),
 		MonnifyEnv:             strings.ToLower(getEnvOrDefault("MONNIFY_ENV", "sandbox")),
 		MonnifyWebhookAllowIP:  parseOrigins(os.Getenv("MONNIFY_WEBHOOK_ALLOWED_IPS"), ""),
+		EnableSimulatedPayins:  strings.EqualFold(strings.TrimSpace(os.Getenv("ENABLE_SIMULATED_PAYINS")), "true"),
 		SweepSecret:            strings.TrimSpace(os.Getenv("SWEEP_SECRET")),
 		PollingIntervalSeconds: pollingInterval,
 
@@ -168,6 +170,9 @@ func (c Config) Validate() error {
 	}
 	if c.MonnifyEnv != "sandbox" && c.MonnifyEnv != "live" {
 		return fmt.Errorf("MONNIFY_ENV must be 'sandbox' or 'live', got %q", c.MonnifyEnv)
+	}
+	if c.EnableSimulatedPayins && c.MonnifyEnv != "sandbox" {
+		return fmt.Errorf("ENABLE_SIMULATED_PAYINS=true is only permitted when MONNIFY_ENV=sandbox")
 	}
 	if c.AppEnv == "production" {
 		if c.Debug {

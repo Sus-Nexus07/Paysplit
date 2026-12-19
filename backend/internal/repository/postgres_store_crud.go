@@ -652,6 +652,10 @@ func (t *postgresTx) ListTransactions(ctx context.Context, userID string, filter
 		rec.PayCycleID = pcID.String
 		rec.AmountKobo = domain.Kobo(amt)
 		rec.Currency = "NGN"
+		if strings.HasPrefix(rec.Reference, "SIM-") {
+			rec.IsSimulated = true
+			rec.Source = "Simulated (sandbox)"
+		}
 		out = append(out, rec)
 	}
 	return out, total, mapPGError(rows.Err())
@@ -684,6 +688,10 @@ func (t *postgresTx) GetTransactionByID(ctx context.Context, userID, txID string
 	rec.PayCycleID = pcID.String
 	rec.AmountKobo = domain.Kobo(amt)
 	rec.Currency = "NGN"
+	if strings.HasPrefix(rec.Reference, "SIM-") {
+		rec.IsSimulated = true
+		rec.Source = "Simulated (sandbox)"
+	}
 	return rec, nil
 }
 
@@ -1062,7 +1070,7 @@ func (t *postgresTx) ReconcileLedger(ctx context.Context) (domain.Reconciliation
 	}
 
 	var creditFees, transferFees, ledgerFees int64
-	if err := t.tx.QueryRow(ctx, `SELECT COALESCE(SUM(fee_kobo), 0) FROM incoming_payments WHERE status = 'confirmed'`).Scan(&creditFees); err != nil {
+	if err := t.tx.QueryRow(ctx, `SELECT COALESCE(SUM(fee_kobo), 0) FROM incoming_payments WHERE status = 'confirmed' AND provider <> 'monnify-sandbox-simulated'`).Scan(&creditFees); err != nil {
 		return report, mapPGError(err)
 	}
 	if err := t.tx.QueryRow(ctx, `SELECT COALESCE(SUM(fee_kobo), 0) FROM transfers WHERE status IN ('success', 'reversed')`).Scan(&transferFees); err != nil {

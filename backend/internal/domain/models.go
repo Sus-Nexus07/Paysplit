@@ -291,18 +291,20 @@ type NotificationPreferences struct {
 }
 
 type TransactionRecord struct {
-	ID            string
-	UserID        string
-	PayCycleID    string
-	Reference     string
-	Description   string
-	Type          string
-	Status        string
-	AmountKobo    Kobo
-	Currency      string
-	WalletID      string
-	BeneficiaryID string
-	CreatedAt     time.Time
+	ID            string    `json:"id"`
+	UserID        string    `json:"user_id"`
+	PayCycleID    string    `json:"pay_cycle_id,omitempty"`
+	Reference     string    `json:"reference"`
+	Description   string    `json:"description"`
+	Type          string    `json:"type"`
+	Status        string    `json:"status"`
+	Source        string    `json:"source,omitempty"`
+	IsSimulated   bool      `json:"is_simulated,omitempty"`
+	AmountKobo    Kobo      `json:"amount_kobo"`
+	Currency      string    `json:"currency"`
+	WalletID      string    `json:"wallet_id,omitempty"`
+	BeneficiaryID string    `json:"beneficiary_id,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 type AdminUserSummary struct {
