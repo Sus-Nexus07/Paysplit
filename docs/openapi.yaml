@@ -404,6 +404,15 @@ paths:
       responses:
         '200': { description: Bank list }
         '503': { description: Provider not configured }
+  /api/v1/admin/simulate-payin:
+    post:
+      summary: Admin-only sandbox pay-in simulator (enabled only when MONNIFY_ENV=sandbox and ENABLE_SIMULATED_PAYINS=true; 404 otherwise)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ name: Idempotency-Key, in: header, required: false, schema: { type: string } }]
+      responses:
+        '200': { description: Simulated incoming payment created and split executed }
+        '403': { description: Forbidden }
+        '404': { description: Disabled outside sandbox or when ENABLE_SIMULATED_PAYINS is false }
   /webhooks/hepaid:
     post:
       summary: Public HePaid webhook receiver (HMAC-SHA256 verified; 404 when HEPAID_WEBHOOK_SECRET is unset)
