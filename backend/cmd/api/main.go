@@ -96,7 +96,7 @@ func main() {
 	}
 	payCycleSvc := service.NewPayCycleServiceWithLimits(store, limits)
 	var emailSender service.EmailSenderPort
-	if cfg.SMTPHost != "" && cfg.SMTPFromEmail != "" && cfg.SMTPUsername != "" && cfg.SMTPPassword != "" {
+	if cfg.IsSMTPConfigured() {
 		sn, err := smtpnotifier.NewNotifier(smtpnotifier.Config{
 			Host:      cfg.SMTPHost,
 			Port:      cfg.SMTPPort,
@@ -120,7 +120,7 @@ func main() {
 
 	switch cfg.PaymentProvider {
 	case "monnify":
-		if cfg.MonnifyBaseURL != "" && cfg.MonnifyAPIKey != "" && cfg.MonnifySecretKey != "" && cfg.MonnifyContractCode != "" {
+		if cfg.IsMonnifyConfigured() {
 			mc, err := monnify.NewClient(monnify.Config{
 				BaseURL:       cfg.MonnifyBaseURL,
 				APIKey:        cfg.MonnifyAPIKey,
@@ -157,7 +157,7 @@ func main() {
 			logger.Warn("MONNIFY_* config is incomplete; provider-backed endpoints will return 503")
 		}
 	case "hepaid":
-		if cfg.HePaidBaseURL != "" && cfg.HePaidSecretKey != "" {
+		if cfg.IsHePaidConfigured() {
 			hpClient, err := hepaid.NewClient(hepaid.Config{
 				BaseURL:       cfg.HePaidBaseURL,
 				SecretKey:     cfg.HePaidSecretKey,
@@ -202,7 +202,7 @@ func main() {
 		)
 	}
 
-	if cfg.DojahBaseURL != "" && cfg.DojahAppID != "" && cfg.DojahPrivateKey != "" {
+	if cfg.IsDojahConfigured() {
 		djClient, err := dojah.NewClient(dojah.Config{
 			BaseURL:    cfg.DojahBaseURL,
 			AppID:      cfg.DojahAppID,

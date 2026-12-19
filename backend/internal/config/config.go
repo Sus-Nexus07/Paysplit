@@ -234,6 +234,30 @@ func (c Config) PaymentEnv() string {
 	return "live"
 }
 
+// IsDojahConfigured reports whether Dojah has all required credentials (base URL alone never enables it).
+func (c Config) IsDojahConfigured() bool {
+	return c.DojahBaseURL != "" && c.DojahAppID != "" && c.DojahPrivateKey != ""
+}
+
+// IsMonnifyConfigured reports whether Monnify has all required credentials.
+func (c Config) IsMonnifyConfigured() bool {
+	return c.MonnifyBaseURL != "" &&
+		c.MonnifyAPIKey != "" &&
+		c.MonnifySecretKey != "" &&
+		c.MonnifyContractCode != "" &&
+		c.MonnifySourceAccount != ""
+}
+
+// IsHePaidConfigured reports whether HePaid has all required credentials.
+func (c Config) IsHePaidConfigured() bool {
+	return c.HePaidBaseURL != "" && c.HePaidSecretKey != ""
+}
+
+// IsSMTPConfigured reports whether SMTP has all required credentials.
+func (c Config) IsSMTPConfigured() bool {
+	return c.SMTPHost != "" && c.SMTPPort > 0 && c.SMTPUsername != "" && c.SMTPPassword != "" && c.SMTPFromEmail != ""
+}
+
 func parseOrigins(rawList, fallback string) []string {
 	src := strings.TrimSpace(rawList)
 	if src == "" {

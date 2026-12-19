@@ -98,3 +98,46 @@ func TestConfigValidate_RejectsWildcardCORS(t *testing.T) {
 		t.Fatal("expected wildcard CORS origin to be rejected")
 	}
 }
+
+func TestConfig_ProviderConfiguredHelpers(t *testing.T) {
+	baseOnly := Config{
+		DojahBaseURL:   "https://sandbox.dojah.io",
+		MonnifyBaseURL: "https://sandbox.monnify.com",
+		HePaidBaseURL:  "https://hepaid.example.com/v1",
+		SMTPHost:       "smtp.zeptomail.com",
+		SMTPPort:       587,
+	}
+	if baseOnly.IsDojahConfigured() {
+		t.Fatal("expected Dojah with base URL only to be unconfigured")
+	}
+	if baseOnly.IsMonnifyConfigured() {
+		t.Fatal("expected Monnify with base URL only to be unconfigured")
+	}
+	if baseOnly.IsHePaidConfigured() {
+		t.Fatal("expected HePaid with base URL only to be unconfigured")
+	}
+	if baseOnly.IsSMTPConfigured() {
+		t.Fatal("expected SMTP with host/port only to be unconfigured")
+	}
+
+	full := Config{
+		DojahBaseURL:         "https://sandbox.dojah.io",
+		DojahAppID:           "app-1",
+		DojahPrivateKey:      "pk-1",
+		MonnifyBaseURL:       "https://sandbox.monnify.com",
+		MonnifyAPIKey:        "mk-1",
+		MonnifySecretKey:     "sk-1",
+		MonnifyContractCode:  "123456",
+		MonnifySourceAccount: "0123456789",
+		HePaidBaseURL:        "https://hepaid.example.com/v1",
+		HePaidSecretKey:      "hp_test_1",
+		SMTPHost:             "smtp.zeptomail.com",
+		SMTPPort:             587,
+		SMTPUsername:         "user",
+		SMTPPassword:         "pass",
+		SMTPFromEmail:        "noreply@example.com",
+	}
+	if !full.IsDojahConfigured() || !full.IsMonnifyConfigured() || !full.IsHePaidConfigured() || !full.IsSMTPConfigured() {
+		t.Fatal("expected fully populated provider configs to report configured=true")
+	}
+}
