@@ -1,20 +1,38 @@
 import { getEnv } from '../config/env'
 import { ApiClientError } from './errors'
 import type {
+  AdminPlatformStats,
+  AdminSalaryTransaction,
+  AdminSimulatePayInResponse,
+  AdminSimulatedRun,
+  AdminUserDetail,
+  AdminUserSummary,
+  AllocationPlan,
   BankInfo,
   Beneficiary,
   BeneficiaryCreateRequest,
   DashboardData,
   ErrorEnvelope,
   MeResponse,
+  NotificationItem,
+  NotificationPreferences,
+  NotificationPreferencesUpdate,
+  PayCycle,
+  PayCycleAllocation,
+  PendingKYCVerification,
+  ProcessSalaryResult,
   ProfileUpdateRequest,
   ProvisionSalaryAccountRequest,
+  ReconciliationReport,
   SalaryAccount,
   SplitRule,
   SplitRuleCreateRequest,
   StartKYCRequest,
   StartKYCResponse,
   SuccessEnvelope,
+  TransactionListFilter,
+  TransactionReceipt,
+  TransactionRecord,
   UserProfile,
   Wallet,
   WalletCreateRequest,
@@ -194,5 +212,158 @@ export class PaySplitApiClient {
   }
   deleteSplitRule(id: string) {
     return this.request<{ deleted: boolean }>('DELETE', `/api/v1/split-rules/${encodeURIComponent(id)}`)
+  }
+
+  // Splits & Run Now
+  listExecutions(limit = 20, offset = 0) {
+    return this.request<{ executions: PayCycle[]; limit: number; offset: number }>(
+      'GET',
+      `/api/v1/splits/executions?limit=${limit}&offset=${offset}`,
+    )
+  }
+  getExecutionDetail(id: string) {
+    return this.request<{ execution: PayCycle; allocations: PayCycleAllocation[] }>(
+      'GET',
+      `/api/v1/splits/executions/${encodeURIComponent(id)}`,
+    )
+  }
+  previewRunNow() {
+    return this.request<AllocationPlan>('GET', '/api/v1/splits/run-now/preview')
+  }
+  executeRunNow() {
+    return this.request<ProcessSalaryResult>('POST', '/api/v1/splits/run-now', {}, { idempotent: true })
+  }
+
+  // Transactions, Receipts & Statements
+  listTransactions(filter: TransactionListFilter = {}) {
+    const params = new URLSearchParams()
+    if (filter.type) params.set('type', filter.type)
+    if (filter.status) params.set('status', filter.status)
+    if (filter.wallet_id) params.set('wallet_id', filter.wallet_id)
+    if (filter.beneficiary_id) params.set('beneficiary_id', filter.beneficiary_id)
+    if (filter.search) params.set('search', filter.search)
+    if (filter.from) params.set('from', filter.from)
+    if (filter.to) params.set('to', filter.to)
+    if (filter.limit !== undefined) params.set('limit', String(filter.limit))
+    if (filter.offset !== undefined) params.set('offset', String(filter.offset))
+    const qs = params.toString()
+    return this.request<{ transactions: TransactionRecord[]; total: number; limit: number; offset: number }>(
+      'GET',
+      `/api/v1/transactions${qs ? `?${qs}` : ''}`,
+    )
+  }
+  getTransactionDetail(id: string) {
+    return this.request<TransactionRecord>('GET', `/api/v1/transactions/${encodeURIComponent(id)}`)
+  }
+  getTransactionReceipt(id: string) {
+    return this.request<TransactionReceipt>('GET', `/api/v1/transactions/${encodeURIComponent(id)}/receipt`)
+  }
+  async downloadStatementCsv(from?: string, to?: string): Promise<string> {
+    const params = new URLSearchParams({ format: 'csv' })
+    if (from) params.set('from', from)
+    if (to) params.set('to', to)
+    const token = await this.getAccessToken()
+    const headers: Record<string, string> = { Accept: 'text/csv' }
+    if (token) headers.Authorization = `Bearer ${token}`
+    const res = await this.fetchImpl(`${this.baseUrl}/api/v1/statements?${params.toString()}`, {
+      method: 'GET',
+      headers,
+    })
+    if (res.status === 401 && this.onUnauthorized) {
+      await this.onUnauthorized()
+    }
+    const text = await res.text()
+    if (!res.ok) {
+      try {
+        const parsed = JSON.parse(text) as ErrorEnvelope
+        throw new ApiClientError(
+          parsed.error?.code ?? `HTTP_${res.status}`,
+          res.status,
+          parsed.error?.message ?? `Request failed (${res.status})`,
+          parsed.error?.details,
+        )
+      } catch (err) {
+        if (err instanceof ApiClientError) throw err
+        throw new ApiClientError(`HTTP_${res.status}`, res.status, `Statement download failed (${res.status})`)
+      }
+    }
+    return text
+  }
+
+  // Notifications & Preferences
+  listNotifications(limit = 30, offset = 0) {
+    return this.request<{ notifications: NotificationItem[] }>(
+      'GET',
+      `/api/v1/notifications?limit=${limit}&offset=${offset}`,
+    )
+  }
+  markNotificationRead(id: string) {
+    return this.request<{ read: boolean }>('POST', `/api/v1/notifications/${encodeURIComponent(id)}/read`)
+  }
+  getNotificationPreferences() {
+    return this.request<NotificationPreferences>('GET', '/api/v1/notifications/preferences')
+  }
+  updateNotificationPreferences(payload: NotificationPreferencesUpdate) {
+    return this.request<NotificationPreferences>('PUT', '/api/v1/notifications/preferences', payload)
+  }
+
+  // Admin
+  adminListUsers(opts: { search?: string; kyc_status?: string; limit?: number; offset?: number } = {}) {
+    const params = new URLSearchParams()
+    if (opts.search) params.set('search', opts.search)
+    if (opts.kyc_status) params.set('kyc_status', opts.kyc_status)
+    if (opts.limit !== undefined) params.set('limit', String(opts.limit))
+    if (opts.offset !== undefined) params.set('offset', String(opts.offset))
+    const qs = params.toString()
+    return this.request<{ stats: AdminPlatformStats; users: AdminUserSummary[]; total: number; limit: number; offset: number }>(
+      'GET',
+      `/api/v1/admin/users${qs ? `?${qs}` : ''}`,
+    )
+  }
+  adminGetUserDetail(id: string) {
+    return this.request<AdminUserDetail>('GET', `/api/v1/admin/users/${encodeURIComponent(id)}`)
+  }
+  adminListSalaryTransactions(opts: { user_id?: string; status?: string; limit?: number; offset?: number } = {}) {
+    const params = new URLSearchParams()
+    if (opts.user_id) params.set('user_id', opts.user_id)
+    if (opts.status) params.set('status', opts.status)
+    if (opts.limit !== undefined) params.set('limit', String(opts.limit))
+    if (opts.offset !== undefined) params.set('offset', String(opts.offset))
+    const qs = params.toString()
+    return this.request<{ salary_transactions: AdminSalaryTransaction[]; total: number; limit: number; offset: number }>(
+      'GET',
+      `/api/v1/admin/salary-transactions${qs ? `?${qs}` : ''}`,
+    )
+  }
+  adminReconcileLedger() {
+    return this.request<ReconciliationReport>('GET', '/api/v1/admin/reconciliation')
+  }
+  adminListSimulatedPayIns(limit = 20, offset = 0) {
+    return this.request<{ simulated_payins: AdminSimulatedRun[]; total: number; limit: number; offset: number }>(
+      'GET',
+      `/api/v1/admin/simulate-payin?limit=${limit}&offset=${offset}`,
+    )
+  }
+  adminSimulatePayIn(userId: string, amountKobo: number) {
+    return this.request<AdminSimulatePayInResponse>(
+      'POST',
+      '/api/v1/admin/simulate-payin',
+      { user_id: userId, amount_kobo: amountKobo },
+      { idempotent: true },
+    )
+  }
+  adminListPendingKYC(limit = 20, offset = 0) {
+    return this.request<{ verifications: PendingKYCVerification[]; total: number; limit: number; offset: number }>(
+      'GET',
+      `/api/v1/admin/kyc/pending?limit=${limit}&offset=${offset}`,
+    )
+  }
+  adminApproveKYC(id: string) {
+    return this.request<PendingKYCVerification>('POST', `/api/v1/admin/kyc/${encodeURIComponent(id)}/approve`)
+  }
+  adminRejectKYC(id: string, reason: string) {
+    return this.request<PendingKYCVerification>('POST', `/api/v1/admin/kyc/${encodeURIComponent(id)}/reject`, {
+      reason,
+    })
   }
 }

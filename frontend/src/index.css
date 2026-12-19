@@ -500,3 +500,18 @@ textarea {
     grid-template-columns: 1fr;
   }
 }
+
+@media print {
+  .ps-topbar,
+  .no-print {
+    display: none !important;
+  }
+  .ps-main {
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+  .ps-card {
+    box-shadow: none !important;
+    border: 1px solid #cbd5e1 !important;
+  }
+}
