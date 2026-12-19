@@ -71,7 +71,7 @@ export function KycStatusPage() {
     setLoadError(null)
     try {
       const data = await apiClient.getMe()
-      setKycStatus(data.profile.kyc_status)
+      setKycStatus(data.latest_kyc?.Status ?? data.profile.kyc_status)
     } catch (err) {
       setLoadError(mapApiError(err).message)
     } finally {
@@ -85,7 +85,7 @@ export function KycStatusPage() {
       .getMe()
       .then((data) => {
         if (active) {
-          setKycStatus(data.profile.kyc_status)
+          setKycStatus(data.latest_kyc?.Status ?? data.profile.kyc_status)
           setLoadError(null)
         }
       })

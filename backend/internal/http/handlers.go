@@ -61,9 +61,11 @@ func (h *apiHandlers) getMe(w http.ResponseWriter, r *http.Request) {
 		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
 		return
 	}
+	latestKYC, _ := h.svc.GetLatestKYCVerification(r.Context(), u.UserID)
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"profile":        profileDTO(profile),
 		"salary_account": collAcct,
+		"latest_kyc":     latestKYC,
 	})
 }
 

@@ -120,7 +120,7 @@ func TestKYC_Dojah401_DoesNotRejectOrConsumeRetries_AndFallsBackToManualReview(t
 		t.Fatalf("expected status=in_review on fallback, got %q", okEnv.Data.Status)
 	}
 
-	// 5xx from Dojah (with manual review off) keeps KYC pending, not rejected.
+	// 5xx/timeout from Dojah (with manual review off) returns 503 PROVIDER_UNAVAILABLE and never marks rejected.
 	goodClient, _ := dojah.NewClient(dojah.Config{
 		BaseURL:    td.Server.URL,
 		AppID:      "correct-app",
@@ -135,16 +135,7 @@ func TestKYC_Dojah401_DoesNotRejectOrConsumeRetries_AndFallsBackToManualReview(t
 	req2.Header.Set("Content-Type", "application/json")
 	rec2 := httptest.NewRecorder()
 	router.ServeHTTP(rec2, req2)
-	if rec2.Code != http.StatusOK {
-		t.Fatalf("expected 200 pending on 5xx timeout, got %d (%s)", rec2.Code, rec2.Body.String())
-	}
-	var env2 struct {
-		Data struct {
-			Status string `json:"status"`
-		} `json:"data"`
-	}
-	_ = json.Unmarshal(rec2.Body.Bytes(), &env2)
-	if env2.Data.Status != "pending" {
-		t.Fatalf("expected pending on 5xx, got %q", env2.Data.Status)
+	if rec2.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 on 5xx timeout, got %d (%s)", rec2.Code, rec2.Body.String())
 	}
 }

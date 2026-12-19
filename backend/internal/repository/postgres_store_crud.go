@@ -176,6 +176,7 @@ func (t *postgresTx) GetLatestKYCVerification(ctx context.Context, userID string
 		       masked_id_number, failure_reason, metadata, verified_at, created_at, updated_at
 		FROM kyc_verifications
 		WHERE user_id = $1
+		  AND COALESCE(metadata->>'provider_unavailable', '') <> 'true'
 		ORDER BY created_at DESC
 		LIMIT 1
 	`, userID).Scan(

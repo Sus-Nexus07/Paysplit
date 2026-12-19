@@ -88,11 +88,12 @@ func TestPG_Dojah_KYC_ApproveMismatchTimeoutConcurrency(t *testing.T) {
 		t.Fatalf("raw identity data found in kyc_verifications")
 	}
 
-	// Concurrency test on a second user
+	// Concurrency test on a second user (timeout_503 falls back to 1 in_review row when manual review is enabled)
 	user2 := "66666666-6666-4666-8666-666666666602"
 	tok2 := signToken(user2, "ada2-pg@example.com", "user")
 	_ = doReq(router, http.MethodGet, "/api/v1/me", tok2, nil, nil)
 	_, _ = pool.Exec(ctx, `UPDATE profiles SET full_name = 'Ada Obi' WHERE id = $1`, user2)
+	apiSvc.SetManualKYCReview(true)
 	djTD.Mode = "timeout_503"
 	var wg sync.WaitGroup
 	codes := make([]int, 2)

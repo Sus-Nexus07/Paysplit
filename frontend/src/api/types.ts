@@ -97,6 +97,7 @@ export interface SalaryAccount {
 export interface MeResponse {
   profile: UserProfile
   salary_account: SalaryAccount | null
+  latest_kyc?: PendingKYCVerification | null
 }
 
 export interface Wallet {

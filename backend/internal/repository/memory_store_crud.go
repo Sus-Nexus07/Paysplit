@@ -63,7 +63,7 @@ func (t *memoryTx) GetLatestKYCVerification(_ context.Context, userID string) (d
 	var latest domain.KYCVerification
 	found := false
 	for _, v := range t.state.kycVerifications {
-		if v.UserID == userID {
+		if v.UserID == userID && v.Metadata["provider_unavailable"] != true {
 			if !found || v.CreatedAt.After(latest.CreatedAt) {
 				latest = v
 				found = true

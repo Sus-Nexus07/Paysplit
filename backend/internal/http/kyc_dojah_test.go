@@ -173,17 +173,22 @@ func TestDojahKYC_MismatchTimeoutRetryLimitAndConcurrency(t *testing.T) {
 		t.Fatalf("expected rejected/Action required on name mismatch, got %+v", out.Data)
 	}
 
-	// 2. Provider timeout (503) -> stays pending, never approved
+	// 2. Provider timeout/503 -> 503 PROVIDER_UNAVAILABLE, does not consume retry attempts
 	djTD.Mode = "timeout_503"
 	recT := doReq(router, http.MethodPost, "/api/v1/kyc/start", tok, map[string]any{
 		"id_type": "BVN", "id_number": "22222222222", "selfie": "/9j/4AAQ",
 	}, nil)
-	_ = json.Unmarshal(recT.Body.Bytes(), &out)
-	if out.Data.Status != domain.KYCPending || out.Data.DisplayStatus != "In progress" {
-		t.Fatalf("expected pending/In progress on timeout, got %+v", out.Data)
+	if recT.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 PROVIDER_UNAVAILABLE on timeout, got %d (%s)", recT.Code, recT.Body.String())
 	}
 
-	// 3. Concurrent start while one is pending -> 409 Conflict
+	// 3. Concurrent start while one is in_review -> 409 Conflict
+	_ = store.WithTx(context.Background(), func(tx repository.TxStore) error {
+		_, err := tx.CreateKYCVerification(context.Background(), domain.KYCVerification{
+			UserID: userID, Provider: "dojah", VerificationType: "bvn", Status: domain.KYCPending,
+		})
+		return err
+	})
 	var wg sync.WaitGroup
 	codes := make([]int, 2)
 	for i := 0; i < 2; i++ {

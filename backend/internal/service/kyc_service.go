@@ -164,7 +164,10 @@ func (s *APIService) StartKYC(ctx context.Context, in StartKYCInput, provisioner
 	})
 
 	if vErr != nil {
-		if errors.Is(vErr, domain.ErrProviderUnavailable) || errors.Is(vErr, domain.ErrProviderNotConfigured) {
+		if errors.Is(vErr, domain.ErrProviderUnavailable) ||
+			errors.Is(vErr, domain.ErrProviderNotConfigured) ||
+			errors.Is(vErr, domain.ErrAmbiguousOutcome) ||
+			errors.Is(vErr, domain.ErrTemporaryFailure) {
 			if s.logger != nil {
 				s.logger.Warn("kyc provider unavailable", "user_id", in.UserID, "error", vErr)
 			}
@@ -531,6 +534,22 @@ func isValidBase64Image(raw string) bool {
 	}
 	decoded, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(s, "="))
 	return err == nil && len(decoded) > 0
+}
+
+func (s *APIService) GetLatestKYCVerification(ctx context.Context, userID string) (*domain.KYCVerification, error) {
+	var latest *domain.KYCVerification
+	err := s.store.WithTx(ctx, func(tx repository.TxStore) error {
+		v, err := tx.GetLatestKYCVerification(ctx, userID)
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		latest = &v
+		return nil
+	})
+	return latest, err
 }
 
 func maskLast4Digits(id string) string {
