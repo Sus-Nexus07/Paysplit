@@ -17,7 +17,27 @@ export type BeneficiaryCategory =
   | 'Bills'
   | 'Other'
 
-export type KYCStatus = 'unverified' | 'pending' | 'approved' | 'rejected' | 'failed'
+export type KYCStatus = 'unverified' | 'pending' | 'in_review' | 'approved' | 'verified' | 'rejected' | 'failed'
+
+export interface StartKYCRequest {
+  id_type: 'BVN' | 'NIN'
+  id_number: string
+  selfie: string
+  provision?: boolean
+}
+
+export interface StartKYCResponse {
+  verification_id: string
+  status: KYCStatus
+  display_status: string
+  masked_id: string
+  liveness_passed: boolean
+  selfie_match: boolean
+  failure_reason?: string
+  salary_account_provisioned: boolean
+  salary_account?: SalaryAccount
+  provision_error?: string
+}
 export type RuleTargetType = 'savings' | 'beneficiary'
 export type RuleAllocationType = 'fixed' | 'percentage'
 export type RuleStatus = 'draft' | 'active' | 'paused'
@@ -131,6 +151,8 @@ export interface DashboardData {
   main_reserved_kobo: number
   period_label: string
   salary_received_kobo: number
+  simulated_salary_kobo?: number
+  salary_source_label?: string
   total_allocated_kobo: number
   total_wallet_balance_kobo: number
   remaining_salary_kobo: number

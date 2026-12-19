@@ -175,13 +175,13 @@ export function SalaryAccountPage() {
           <h2 style={{ margin: 0, fontSize: '1.125rem', color: 'var(--color-blue-850)' }}>
             Provision your Salary Account
           </h2>
-          {kycStatus !== 'approved' ? (
+          {kycStatus !== 'approved' && kycStatus !== 'verified' ? (
             <div className="ps-alert ps-alert-warning">
               <p style={{ margin: '0 0 0.5rem' }}>
-                Identity verification (KYC) must be approved before you can provision a dedicated salary account.
+                Identity verification (BVN/NIN + selfie) must be approved before you can provision a dedicated salary account.
               </p>
               <Link to="/onboarding/kyc" className="ps-btn ps-btn-primary ps-btn-sm">
-                Complete KYC first
+                Complete KYC Verification
               </Link>
             </div>
           ) : (

@@ -12,6 +12,8 @@ import type {
   SalaryAccount,
   SplitRule,
   SplitRuleCreateRequest,
+  StartKYCRequest,
+  StartKYCResponse,
   SuccessEnvelope,
   UserProfile,
   Wallet,
@@ -98,8 +100,8 @@ export class PaySplitApiClient {
   updateMyProfile(payload: ProfileUpdateRequest) {
     return this.request<UserProfile>('PATCH', '/api/v1/me/profile', payload)
   }
-  startKyc() {
-    return this.request<unknown>('POST', '/api/v1/kyc/start')
+  startKyc(payload: StartKYCRequest) {
+    return this.request<StartKYCResponse>('POST', '/api/v1/kyc/start', payload)
   }
   provisionSalaryAccount(payload: ProvisionSalaryAccountRequest) {
     return this.request<SalaryAccount>('POST', '/api/v1/salary-account/provision', payload)

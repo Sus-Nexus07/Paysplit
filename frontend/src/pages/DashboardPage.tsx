@@ -164,7 +164,10 @@ export function DashboardPage() {
 
           <section className="ps-grid-4" aria-label="Salary and balance metrics">
             <div className="ps-card">
-              <div className="ps-field-hint">Salary Received ({data.period_label})</div>
+              <div className="ps-field-hint" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                <span>Salary Received ({data.period_label})</span>
+                {data.salary_source_label ? <StatusBadge label={data.salary_source_label} tone="warning" /> : null}
+              </div>
               <div style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--color-blue-850)', marginTop: '0.25rem' }}>
                 {formatKoboToNaira(data.salary_received_kobo)}
               </div>
