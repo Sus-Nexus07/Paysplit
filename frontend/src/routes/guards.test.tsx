@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Session, User } from '@supabase/supabase-js'
 import { PaySplitApiClient } from '../api/client'
 import { AuthContext, type AuthContextValue } from '../auth/auth-context'
-import { ProtectedRoute, PublicOnlyRoute, UnverifiedRoute } from './guards'
+import { AdminRoute, ProtectedRoute, PublicOnlyRoute, UnverifiedRoute } from './guards'
 
 function makeAuthValue(overrides: Partial<AuthContextValue>): AuthContextValue {
   return {
@@ -40,6 +40,9 @@ function renderWithRoutes(authValue: AuthContextValue, initialPath: string) {
           </Route>
           <Route element={<ProtectedRoute />}>
             <Route path="/dashboard" element={<div>Protected Dashboard</div>} />
+            <Route element={<AdminRoute />}>
+              <Route path="/admin" element={<div>Admin Console Screen</div>} />
+            </Route>
           </Route>
         </Routes>
       </MemoryRouter>
@@ -69,5 +72,48 @@ describe('route guards', () => {
 
     renderWithRoutes(makeAuthValue({ session, user, isEmailVerified: true }), '/signin')
     expect(screen.getAllByText('Protected Dashboard').length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('redirects non-admin users away from /admin and allows admin users', async () => {
+    const user = { id: 'u1', email: 'ada@example.com', email_confirmed_at: '2026-12-01T00:00:00Z' } as User
+    const session = { user } as Session
+
+    const userClient = new PaySplitApiClient({ baseUrl: 'http://localhost:8080', getAccessToken: async () => 't' })
+    vi.spyOn(userClient, 'getMe').mockResolvedValue({
+      profile: {
+        id: 'u1',
+        email: 'ada@example.com',
+        full_name: 'Ada',
+        phone: '+2348012345678',
+        role: 'user',
+        country: 'NG',
+        kyc_status: 'approved',
+        created_at: '2026-12-01T00:00:00Z',
+        updated_at: '2026-12-01T00:00:00Z',
+      },
+      salary_account: null,
+    })
+
+    renderWithRoutes(makeAuthValue({ session, user, isEmailVerified: true, apiClient: userClient }), '/admin')
+    expect(await screen.findByText('Protected Dashboard')).toBeInTheDocument()
+
+    const adminClient = new PaySplitApiClient({ baseUrl: 'http://localhost:8080', getAccessToken: async () => 't' })
+    vi.spyOn(adminClient, 'getMe').mockResolvedValue({
+      profile: {
+        id: 'u2',
+        email: 'admin@example.com',
+        full_name: 'Admin',
+        phone: '+2348012345678',
+        role: 'admin',
+        country: 'NG',
+        kyc_status: 'approved',
+        created_at: '2026-12-01T00:00:00Z',
+        updated_at: '2026-12-01T00:00:00Z',
+      },
+      salary_account: null,
+    })
+
+    renderWithRoutes(makeAuthValue({ session, user, isEmailVerified: true, apiClient: adminClient }), '/admin')
+    expect(await screen.findByText('Admin Console Screen')).toBeInTheDocument()
   })
 })
