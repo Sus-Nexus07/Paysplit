@@ -411,6 +411,13 @@ paths:
         '200': { description: Event accepted }
         '400': { description: Invalid or stale signature }
         '404': { description: Webhooks disabled }
+  /webhooks/monnify:
+    post:
+      summary: Public Monnify webhook receiver (HMAC-SHA512 verified in live; API-verified hint in sandbox)
+      responses:
+        '200': { description: Event accepted }
+        '400': { description: Invalid signature or payload }
+        '403': { description: Source IP not in MONNIFY_WEBHOOK_ALLOWED_IPS }
   /internal/jobs/sweep:
     post:
       summary: Idempotent background sweeper (protected by X-Sweep-Secret; 404 when SWEEP_SECRET is unset)

@@ -33,6 +33,13 @@ The API server sends strict API security headers (`X-Content-Type-Options`, `Con
 
 **Frontend Phase Task:** When deploying the web frontend (Vercel / Netlify / Render), the frontend host must also configure its own security headers and a frontend `Content-Security-Policy` in its hosting config file (e.g., `vercel.json` or `netlify.toml`).
 
+## Payment Provider Selection (`PAYMENT_PROVIDER=monnify|hepaid`)
+
+- **Monnify (primary live/sandbox provider):** Set `PAYMENT_PROVIDER=monnify` along with `MONNIFY_BASE_URL`, `MONNIFY_API_KEY`, `MONNIFY_SECRET_KEY`, `MONNIFY_CONTRACT_CODE`, `MONNIFY_SOURCE_ACCOUNT`, and `MONNIFY_ENV` (`sandbox` or `live`).
+- **Sandbox unsigned-webhook design:** Monnify does not send `monnify-signature` in sandbox mode. When `MONNIFY_ENV=sandbox`, `POST /webhooks/monnify` never trusts the webhook payload directly—it treats the payload as a hint only and verifies the transaction (`GET /api/v2/merchant/transactions/query`) or transfer (`GET /api/v2/disbursements/single/summary`) through the Monnify API before persisting or splitting. In `live` mode, `monnify-signature` (HMAC-SHA512 lowercase hex) is strictly verified and invalid signatures are rejected with `400`.
+- **Polling fallback:** Both Monnify and HePaid support first-class polling through `POST /internal/jobs/sweep` and `cmd/sweep`, interchangeable with webhooks.
+- **Why HePaid remains:** `internal/provider/hepaid` stays wired behind the same vendor-neutral `service` ports (`PAYMENT_PROVIDER=hepaid`) as a secondary adapter.
+
 ## HePaid Webhooks & Polling Fallback
 
 - **Public HTTPS required for webhooks (even in test mode):** HePaid refuses `localhost` and private IP addresses when registering webhook endpoints. For local development with webhooks, expose the backend via a public HTTPS tunnel (e.g. Cloudflare Tunnel or ngrok) pointing to `POST /webhooks/hepaid` and set `HEPAID_WEBHOOK_SECRET` (`whsec_...`).
