@@ -185,4 +185,20 @@ func TestAdminSimulatePayIn_GatingAuthIdempotencyAndReconciliation(t *testing.T)
 	if reconResp.Data.MismatchCount != 0 || reconResp.Data.TotalProviderFeesKobo != 0 {
 		t.Fatalf("expected 0 mismatches and 0 provider fees for simulated pay-in, got %+v", reconResp.Data)
 	}
+
+	// 6. Admin list endpoint for past simulated runs with per-rule results.
+	listRec := doReq(router, http.MethodGet, "/api/v1/admin/simulate-payin", adminTok, nil, nil)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("admin list simulated payins failed: %d (%s)", listRec.Code, listRec.Body.String())
+	}
+	var listResp struct {
+		Data struct {
+			SimulatedPayins []service.SimulatedPayInRun `json:"simulated_payins"`
+			Total           int                         `json:"total"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(listRec.Body.Bytes(), &listResp)
+	if listResp.Data.Total != 1 || len(listResp.Data.SimulatedPayins) != 1 || len(listResp.Data.SimulatedPayins[0].Allocations) != 1 {
+		t.Fatalf("expected 1 simulated run with 1 allocation, got %+v", listResp.Data)
+	}
 }

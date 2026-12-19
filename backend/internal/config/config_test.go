@@ -68,6 +68,12 @@ func TestConfigLoad_ProductionFailFastAndDebugOff(t *testing.T) {
 	if err != nil || !cfg2.EnableSimulatedPayins {
 		t.Fatalf("expected ENABLE_SIMULATED_PAYINS=true with MONNIFY_ENV=sandbox to succeed, got err=%v", err)
 	}
+
+	t.Setenv("ENABLE_MANUAL_KYC_REVIEW", "true")
+	t.Setenv("MONNIFY_ENV", "live")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected ENABLE_MANUAL_KYC_REVIEW=true with MONNIFY_ENV=live to fail fast")
+	}
 }
 
 func TestConfigValidate_RejectsWildcardCORS(t *testing.T) {
