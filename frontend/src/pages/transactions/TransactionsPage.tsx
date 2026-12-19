@@ -48,8 +48,8 @@ export function TransactionsPage() {
 
   useEffect(() => {
     Promise.allSettled([apiClient.listWallets(), apiClient.listBeneficiaries()]).then(([wRes, bRes]) => {
-      if (wRes.status === 'fulfilled') setWallets(wRes.value.wallets)
-      if (bRes.status === 'fulfilled') setBeneficiaries(bRes.value.beneficiaries)
+      if (wRes.status === 'fulfilled') setWallets(wRes.value.wallets ?? [])
+      if (bRes.status === 'fulfilled') setBeneficiaries(bRes.value.beneficiaries ?? [])
     })
   }, [apiClient])
 
@@ -70,7 +70,7 @@ export function TransactionsPage() {
         limit: PAGE_SIZE,
         offset,
       })
-      setRows(res.transactions)
+      setRows(res.transactions ?? [])
       setTotal(res.total)
     } catch (err) {
       setError(mapApiError(err).message)
@@ -97,7 +97,7 @@ export function TransactionsPage() {
       })
       .then((res) => {
         if (active) {
-          setRows(res.transactions)
+          setRows(res.transactions ?? [])
           setTotal(res.total)
           setError(null)
         }

@@ -38,6 +38,48 @@ import type {
   WalletCreateRequest,
 } from './types'
 
+const KNOWN_ARRAY_FIELDS = new Set([
+  'wallets',
+  'recent_splits',
+  'recent_transactions',
+  'setup_prompts',
+  'accounts',
+  'notifications',
+  'transactions',
+  'beneficiaries',
+  'split_rules',
+  'executions',
+  'Allocations',
+  'Skipped',
+  'Transfers',
+  'users',
+  'salary_transactions',
+  'findings',
+  'verifications',
+  'simulated_payins',
+  'banks',
+  'allocations',
+])
+
+function normalizeNullLists<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => normalizeNullLists(item)) as unknown as T
+  }
+  if (value && typeof value === 'object') {
+    const obj = value as Record<string, unknown>
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(obj)) {
+      if (v === null && KNOWN_ARRAY_FIELDS.has(k)) {
+        out[k] = []
+      } else {
+        out[k] = normalizeNullLists(v)
+      }
+    }
+    return out as T
+  }
+  return value
+}
+
 export interface ApiClientOptions {
   baseUrl?: string
   getAccessToken: () => Promise<string | null>
@@ -108,7 +150,7 @@ export class PaySplitApiClient {
       )
     }
 
-    return parsed.data
+    return normalizeNullLists(parsed.data)
   }
 
   // Profile & Onboarding

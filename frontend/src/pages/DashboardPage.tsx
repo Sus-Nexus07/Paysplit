@@ -69,13 +69,18 @@ export function DashboardPage() {
     }
   }
 
-  const firstName = data?.profile.full_name?.split(' ')[0] || 'there'
-  const kycStatus = data?.profile.kyc_status
+  const wallets = data?.wallets ?? []
+  const recentSplits = data?.recent_splits ?? []
+  const recentTransactions = data?.recent_transactions ?? []
+  const setupPrompts = data?.setup_prompts ?? []
+
+  const firstName = data?.profile?.full_name?.split(' ')[0] || 'there'
+  const kycStatus = data?.profile?.kyc_status
   const needsKyc = data ? kycStatus !== 'approved' && kycStatus !== 'verified' : false
   const kycActionRequired = kycStatus === 'rejected' || kycStatus === 'failed'
   const needsSalaryAccount = data ? !data.salary_account : false
   const provisioningPending = data?.salary_account?.status === 'pending'
-  const providerUnavailable = data?.setup_prompts?.some((p) => /provider/i.test(p)) ?? false
+  const providerUnavailable = setupPrompts.some((p) => /provider/i.test(p))
 
   return (
     <AppShell
@@ -215,7 +220,7 @@ export function DashboardPage() {
                 {formatKoboToNaira(data.total_wallet_balance_kobo)}
               </div>
               <div className="ps-field-hint" style={{ marginTop: '0.25rem' }}>
-                {data.wallets.length} active {data.wallets.length === 1 ? 'wallet' : 'wallets'}
+                {wallets.length} active {wallets.length === 1 ? 'wallet' : 'wallets'}
               </div>
             </div>
 
@@ -240,9 +245,9 @@ export function DashboardPage() {
               <p style={{ margin: '0 0 0.75rem', fontSize: '0.9375rem', color: 'var(--color-gray-700)' }}>
                 Expected date: <strong>{data.next_expected_split_date || 'Not set'}</strong>
               </p>
-              {data.recent_splits.length > 0 ? (
+              {recentSplits.length > 0 ? (
                 <p className="ps-field-hint" style={{ margin: '0 0 0.75rem' }}>
-                  Last execution: {data.recent_splits[0].Status} ({formatKoboToNaira(data.recent_splits[0].AllocatedKobo)} allocated)
+                  Last execution: {recentSplits[0].Status} ({formatKoboToNaira(recentSplits[0].AllocatedKobo)} allocated)
                 </p>
               ) : null}
               <Link to="/splits" className="ps-btn ps-btn-outline ps-btn-sm">
@@ -257,13 +262,13 @@ export function DashboardPage() {
                   View all →
                 </Link>
               </div>
-              {data.salary_received_kobo === 0 && data.recent_transactions.length === 0 ? (
+              {data.salary_received_kobo === 0 && recentTransactions.length === 0 ? (
                 <p className="ps-field-hint" style={{ margin: 0 }}>
                   No salary received yet. Once your employer pays into your salary account, deposits and splits will appear here.
                 </p>
               ) : (
                 <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: '0.5rem' }}>
-                  {data.recent_transactions.slice(0, 4).map((tx) => {
+                  {recentTransactions.slice(0, 4).map((tx) => {
                     const disp = mapStatusDisplay(tx.status, tx.sub_status)
                     return (
                       <li
@@ -301,7 +306,7 @@ export function DashboardPage() {
               </Link>
             </div>
 
-            {data.wallets.length === 0 ? (
+            {wallets.length === 0 ? (
               <EmptyState
                 title="No goal wallets yet"
                 description="Create a goal wallet (like Emergency Buffer or Rent) to automatically set aside part of every salary."
@@ -313,7 +318,7 @@ export function DashboardPage() {
               />
             ) : (
               <div className="ps-grid-3">
-                {data.wallets.slice(0, 3).map((w, idx) => (
+                {wallets.slice(0, 3).map((w, idx) => (
                   <Link
                     key={w.id}
                     to={`/wallets/${w.id}`}

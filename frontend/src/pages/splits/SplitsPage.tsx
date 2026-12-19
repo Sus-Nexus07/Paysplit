@@ -34,7 +34,7 @@ export function SplitsPage() {
     setError(null)
     try {
       const res = await apiClient.listExecutions(30, 0)
-      setExecutions(res.executions)
+      setExecutions(res.executions ?? [])
     } catch (err) {
       setError(mapApiError(err).message)
     } finally {
@@ -48,7 +48,7 @@ export function SplitsPage() {
       .listExecutions(30, 0)
       .then((res) => {
         if (active) {
-          setExecutions(res.executions)
+          setExecutions(res.executions ?? [])
           setError(null)
         }
       })

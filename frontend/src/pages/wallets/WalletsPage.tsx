@@ -52,7 +52,7 @@ export function WalletsPage() {
     setError(null)
     try {
       const res = await apiClient.listWallets()
-      setWallets(res.wallets.filter((w) => w.wallet_type !== 'main'))
+      setWallets((res.wallets ?? []).filter((w) => w.wallet_type !== 'main'))
     } catch (err) {
       setError(mapApiError(err).message)
     } finally {
@@ -66,7 +66,7 @@ export function WalletsPage() {
       .listWallets()
       .then((res) => {
         if (active) {
-          setWallets(res.wallets.filter((w) => w.wallet_type !== 'main'))
+          setWallets((res.wallets ?? []).filter((w) => w.wallet_type !== 'main'))
           setError(null)
         }
       })

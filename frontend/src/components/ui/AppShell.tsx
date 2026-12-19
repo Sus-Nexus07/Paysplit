@@ -44,10 +44,11 @@ export function AppShell({ title, breadcrumbs, headerActions, children }: AppShe
     Promise.allSettled([apiClient.listNotifications(20, 0), apiClient.getMe()]).then(([notifRes, meRes]) => {
       if (!active) return
       if (notifRes.status === 'fulfilled') {
-        setUnreadCount(notifRes.value.notifications.filter((n) => !n.IsRead).length)
+        const list = Array.isArray(notifRes.value?.notifications) ? notifRes.value.notifications : []
+        setUnreadCount(list.filter((n) => !n.IsRead).length)
       }
       if (meRes.status === 'fulfilled') {
-        setIsAdmin(meRes.value.profile.role === 'admin')
+        setIsAdmin(meRes.value?.profile?.role === 'admin')
       }
     })
     return () => {

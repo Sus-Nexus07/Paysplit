@@ -23,7 +23,7 @@ export function NotificationsPage() {
     setError(null)
     try {
       const res = await apiClient.listNotifications(50, 0)
-      setItems(res.notifications)
+      setItems(res.notifications ?? [])
     } catch (err) {
       setError(mapApiError(err).message)
     } finally {
@@ -37,7 +37,7 @@ export function NotificationsPage() {
       .listNotifications(50, 0)
       .then((res) => {
         if (active) {
-          setItems(res.notifications)
+          setItems(res.notifications ?? [])
           setError(null)
         }
       })
