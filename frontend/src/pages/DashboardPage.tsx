@@ -119,7 +119,7 @@ export function DashboardPage() {
                     : ''}
                 </p>
               </div>
-              {data.salary_account ? (
+              {data.salary_account && (data.salary_account.account_number || data.salary_account.accounts?.[0]?.account_number) ? (
                 <div
                   style={{
                     background: 'rgba(255,255,255,0.08)',
@@ -132,15 +132,21 @@ export function DashboardPage() {
                   }}
                 >
                   <div>
-                    <div style={{ fontSize: '0.75rem', color: '#c2e5fc' }}>{data.salary_account.bank_name}</div>
+                    <div style={{ fontSize: '0.75rem', color: '#c2e5fc' }}>
+                      {data.salary_account.bank_name || data.salary_account.accounts?.[0]?.bank_name}
+                    </div>
                     <div style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: '1rem' }}>
-                      {data.salary_account.account_number}
+                      {data.salary_account.account_number || data.salary_account.accounts?.[0]?.account_number}
                     </div>
                   </div>
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => void copyAccountNumber(data.salary_account!.account_number)}
+                    onClick={() =>
+                      void copyAccountNumber(
+                        data.salary_account!.account_number || data.salary_account!.accounts?.[0]?.account_number || '',
+                      )
+                    }
                   >
                     Copy
                   </Button>

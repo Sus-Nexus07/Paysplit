@@ -30,8 +30,8 @@ export function SalaryAccountPage() {
     setLoadError(null)
     try {
       const me = await apiClient.getMe()
-      setKycStatus(me.profile.kyc_status)
-      setAccount(me.salary_account)
+      setKycStatus(me.latest_kyc?.Status ?? me.profile?.kyc_status ?? 'unverified')
+      setAccount(me.salary_account ?? null)
     } catch (err) {
       setLoadError(mapApiError(err).message)
     } finally {
@@ -45,8 +45,8 @@ export function SalaryAccountPage() {
       .getMe()
       .then((me) => {
         if (active) {
-          setKycStatus(me.profile.kyc_status)
-          setAccount(me.salary_account)
+          setKycStatus(me.latest_kyc?.Status ?? me.profile?.kyc_status ?? 'unverified')
+          setAccount(me.salary_account ?? null)
           setLoadError(null)
         }
       })
@@ -94,19 +94,21 @@ export function SalaryAccountPage() {
     }
   }
 
-  const allBanks =
-    account?.accounts && account.accounts.length > 0
+  const accountStatus = (account?.status ?? 'pending').toLowerCase()
+  const allBanks = (
+    Array.isArray(account?.accounts) && account.accounts.length > 0
       ? account.accounts
-      : account
+      : account?.account_number
         ? [
             {
-              bank_code: account.bank_code,
-              bank_name: account.bank_name,
+              bank_code: account.bank_code ?? '',
+              bank_name: account.bank_name ?? '',
               account_number: account.account_number,
-              account_name: account.account_name,
+              account_name: account.account_name ?? '',
             },
           ]
         : []
+  ).filter((b) => Boolean(b.account_number))
 
   return (
     <AppShell
@@ -139,10 +141,20 @@ export function SalaryAccountPage() {
                 </p>
               </div>
               <StatusBadge
-                label={account.status.toUpperCase()}
-                tone={account.status === 'active' ? 'success' : account.status === 'pending' ? 'warning' : 'danger'}
+                label={accountStatus.toUpperCase()}
+                tone={accountStatus === 'active' ? 'success' : accountStatus === 'pending' ? 'warning' : 'danger'}
               />
             </div>
+
+            {accountStatus === 'pending' && allBanks.length === 0 ? (
+              <div className="ps-alert ps-alert-warning" role="status">
+                Your salary account is being provisioned. Please check back shortly.
+              </div>
+            ) : accountStatus === 'failed' && allBanks.length === 0 ? (
+              <div className="ps-alert ps-alert-error" role="alert">
+                We couldn&apos;t provision your salary account right now. Please retry or contact support.
+              </div>
+            ) : null}
 
             <div style={{ display: 'grid', gap: '0.75rem' }}>
               {allBanks.map((bank) => (
