@@ -53,6 +53,19 @@ func TestConfigLoad_ProductionFailFastAndDebugOff(t *testing.T) {
 	if _, err := Load(); err == nil {
 		t.Fatal("expected invalid PAYMENT_PROVIDER to fail")
 	}
+
+	// Reset to monnify + sandbox vs live with ENABLE_SIMULATED_PAYINS=true.
+	t.Setenv("PAYMENT_PROVIDER", "monnify")
+	t.Setenv("MONNIFY_ENV", "live")
+	t.Setenv("ENABLE_SIMULATED_PAYINS", "true")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected ENABLE_SIMULATED_PAYINS=true with MONNIFY_ENV=live to fail fast")
+	}
+	t.Setenv("MONNIFY_ENV", "sandbox")
+	cfg2, err := Load()
+	if err != nil || !cfg2.EnableSimulatedPayins {
+		t.Fatalf("expected ENABLE_SIMULATED_PAYINS=true with MONNIFY_ENV=sandbox to succeed, got err=%v", err)
+	}
 }
 
 func TestConfigValidate_RejectsWildcardCORS(t *testing.T) {
