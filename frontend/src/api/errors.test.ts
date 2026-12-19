@@ -17,9 +17,12 @@ describe('central API error mapper', () => {
     expect(mapped.nextStep).toBe('/rules/rule_42')
   })
 
-  it('maps WALLET_NOT_EMPTY, PROVIDER_NOT_CONFIGURED, IDENTITY_REQUIRED, GATEWAY_REFUSED, INVALID_RECIPIENT', () => {
+  it('maps WALLET_NOT_EMPTY, PROVIDER_NOT_CONFIGURED, PROVIDER_UNAVAILABLE, IDENTITY_REQUIRED, GATEWAY_REFUSED, INVALID_RECIPIENT', () => {
     expect(mapApiError(new ApiClientError('WALLET_NOT_EMPTY', 409, '')).message).toMatch(/Move funds/i)
     expect(mapApiError(new ApiClientError('PROVIDER_NOT_CONFIGURED', 503, '')).message).toMatch(/not configured/i)
+    const unavail = mapApiError(new ApiClientError('PROVIDER_UNAVAILABLE', 503, ''))
+    expect(unavail.message).toMatch(/temporarily unavailable/i)
+    expect(unavail.isRetryable).toBe(true)
     expect(mapApiError(new ApiClientError('IDENTITY_REQUIRED', 422, '')).message).toMatch(/11-digit BVN or NIN/i)
     expect(mapApiError(new ApiClientError('GATEWAY_REFUSED', 422, '')).message).toMatch(/check your BVN or NIN/i)
     expect(mapApiError(new ApiClientError('INVALID_RECIPIENT', 422, '')).message).toMatch(/No bank account matches/i)

@@ -67,6 +67,13 @@ export function mapApiError(err: unknown): MappedApiError {
           message: 'Banking partner integration is not configured yet. You can still set up your profile, wallets, and draft rules.',
           isRetryable: false,
         }
+      case 'PROVIDER_UNAVAILABLE':
+        return {
+          code: err.code,
+          status: err.status,
+          message: 'Verification is temporarily unavailable. Your account is safe—please try again shortly.',
+          isRetryable: true,
+        }
       case 'IDENTITY_REQUIRED':
         return {
           code: err.code,

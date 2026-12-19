@@ -49,6 +49,7 @@ export function KycStatusPage() {
 
   const [submitting, setSubmitting] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [actionRetryable, setActionRetryable] = useState(false)
   const [result, setResult] = useState<StartKYCResponse | null>(null)
 
   const stopCamera = useCallback(() => {
@@ -147,6 +148,7 @@ export function KycStatusPage() {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setActionError(null)
+    setActionRetryable(false)
     const trimmedId = idNumber.trim()
     if (!/^\d{11}$/.test(trimmedId)) {
       setActionError('Enter a valid 11-digit BVN or NIN.')
@@ -179,7 +181,9 @@ export function KycStatusPage() {
       }
     } catch (err) {
       setIdNumber('')
-      setActionError(mapApiError(err).message)
+      const mapped = mapApiError(err)
+      setActionError(mapped.message)
+      setActionRetryable(mapped.isRetryable)
     } finally {
       setSubmitting(false)
     }
@@ -277,8 +281,25 @@ export function KycStatusPage() {
             ) : (
               <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                 {actionError ? (
-                  <div className="ps-alert ps-alert-error" role="alert">
-                    {actionError}
+                  <div
+                    className={`ps-alert ${actionRetryable ? 'ps-alert-warning' : 'ps-alert-error'}`}
+                    role="alert"
+                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}
+                  >
+                    <span>{actionError}</span>
+                    {actionRetryable ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setActionError(null)
+                          setActionRetryable(false)
+                        }}
+                      >
+                        Retry
+                      </Button>
+                    ) : null}
                   </div>
                 ) : null}
 
