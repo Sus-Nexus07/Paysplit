@@ -21,6 +21,7 @@ func TestCorePackagesDoNotImportProviders(t *testing.T) {
 		"internal/provider",
 		"dojah",
 		"hepaid",
+		"monnify",
 		"paystack",
 		"flutterwave",
 		"stripe",
