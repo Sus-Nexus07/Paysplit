@@ -420,7 +420,32 @@ paths:
       responses:
         '200': { description: Bank list }
         '503': { description: Provider not configured }
+  /api/v1/transactions/{id}/receipt:
+    get:
+      summary: Structured receipt for an authenticated user's transaction (printable on frontend; no server PDF)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Transaction receipt }
+        '404': { description: Not found }
+  /api/v1/statements:
+    get:
+      summary: Streamed CSV account statement (format=csv only; PDF out of scope)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: format, in: query, schema: { type: string, enum: [csv] } }
+      responses:
+        '200': { description: CSV statement with totals row }
+        '400': { description: Invalid date or unsupported format }
   /api/v1/admin/simulate-payin:
+    get:
+      summary: Admin list of past simulated pay-ins with per-rule allocation results
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: List of simulated pay-in runs }
+        '403': { description: Forbidden }
+        '404': { description: Disabled }
     post:
       summary: Admin-only sandbox pay-in simulator (enabled only when MONNIFY_ENV=sandbox and ENABLE_SIMULATED_PAYINS=true; 404 otherwise)
       security: [{ BearerAuth: [] }]
@@ -429,6 +454,27 @@ paths:
         '200': { description: Simulated incoming payment created and split executed }
         '403': { description: Forbidden }
         '404': { description: Disabled outside sandbox or when ENABLE_SIMULATED_PAYINS is false }
+  /api/v1/admin/kyc/pending:
+    get:
+      summary: Admin list of KYC verifications pending manual review
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Pending KYC verifications }
+        '403': { description: Forbidden }
+  /api/v1/admin/kyc/{id}/approve:
+    post:
+      summary: Admin approve a pending KYC verification (audited)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Approved KYC verification }
+        '403': { description: Forbidden }
+  /api/v1/admin/kyc/{id}/reject:
+    post:
+      summary: Admin reject a pending KYC verification with reason (audited)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Rejected KYC verification }
+        '403': { description: Forbidden }
   /webhooks/hepaid:
     post:
       summary: Public HePaid webhook receiver (HMAC-SHA256 verified; 404 when HEPAID_WEBHOOK_SECRET is unset)
