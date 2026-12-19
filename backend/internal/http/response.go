@@ -7,6 +7,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
+	"time"
 
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/domain"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/service"
@@ -31,8 +33,99 @@ func WriteJSON(w http.ResponseWriter, status int, data any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(APIResponse{
 		Success: true,
-		Data:    data,
+		Data:    normalizeNilSlices(data),
 	})
+}
+
+func marshalSuccessResponse(data any) ([]byte, error) {
+	return json.Marshal(APIResponse{
+		Success: true,
+		Data:    normalizeNilSlices(data),
+	})
+}
+
+// normalizeNilSlices recursively replaces nil slices (except []byte) with empty
+// non-nil slices so JSON responses serialize empty lists as [] rather than null.
+func normalizeNilSlices(v any) any {
+	if v == nil {
+		return nil
+	}
+	return normalizeValue(reflect.ValueOf(v)).Interface()
+}
+
+var timeType = reflect.TypeOf(time.Time{})
+
+func normalizeValue(val reflect.Value) reflect.Value {
+	if !val.IsValid() {
+		return val
+	}
+	if val.Kind() == reflect.Interface {
+		if val.IsNil() {
+			return val
+		}
+		inner := normalizeValue(val.Elem())
+		out := reflect.New(val.Type()).Elem()
+		out.Set(inner)
+		return out
+	}
+
+	switch val.Kind() {
+	case reflect.Pointer:
+		if val.IsNil() {
+			return val
+		}
+		elem := normalizeValue(val.Elem())
+		ptr := reflect.New(val.Type().Elem())
+		ptr.Elem().Set(elem)
+		return ptr
+
+	case reflect.Slice:
+		if val.Type().Elem().Kind() == reflect.Uint8 {
+			return val
+		}
+		if val.IsNil() {
+			return reflect.MakeSlice(val.Type(), 0, 0)
+		}
+		out := reflect.MakeSlice(val.Type(), val.Len(), val.Len())
+		for i := 0; i < val.Len(); i++ {
+			out.Index(i).Set(normalizeValue(val.Index(i)))
+		}
+		return out
+
+	case reflect.Map:
+		if val.IsNil() {
+			return val
+		}
+		out := reflect.MakeMapWithSize(val.Type(), val.Len())
+		iter := val.MapRange()
+		for iter.Next() {
+			k := iter.Key()
+			v := iter.Value()
+			if v.IsValid() && !(v.Kind() == reflect.Interface && v.IsNil()) {
+				v = normalizeValue(v)
+			}
+			out.SetMapIndex(k, v)
+		}
+		return out
+
+	case reflect.Struct:
+		if val.Type() == timeType {
+			return val
+		}
+		out := reflect.New(val.Type()).Elem()
+		out.Set(val)
+		for i := 0; i < val.NumField(); i++ {
+			sf := val.Type().Field(i)
+			if !sf.IsExported() {
+				continue
+			}
+			out.Field(i).Set(normalizeValue(val.Field(i)))
+		}
+		return out
+
+	default:
+		return val
+	}
 }
 
 func WriteError(w http.ResponseWriter, status int, code, message string) {

@@ -213,13 +213,10 @@ func (h *apiHandlers) moveWalletToMain(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		b, err := json.Marshal(APIResponse{
-			Success: true,
-			Data: map[string]any{
-				"transaction_id": ltx.ID,
-				"reference":      ltx.Reference,
-				"description":    ltx.Description,
-			},
+		b, err := marshalSuccessResponse(map[string]any{
+			"transaction_id": ltx.ID,
+			"reference":      ltx.Reference,
+			"description":    ltx.Description,
 		})
 		return http.StatusOK, b, err
 	})
@@ -512,7 +509,7 @@ func (h *apiHandlers) executeRunNow(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		b, err := json.Marshal(APIResponse{Success: true, Data: res})
+		b, err := marshalSuccessResponse(res)
 		return http.StatusOK, b, err
 	})
 	if err != nil {
@@ -1156,18 +1153,15 @@ func (h *apiHandlers) adminSimulatePayIn(w http.ResponseWriter, r *http.Request)
 		if err != nil {
 			return 0, nil, err
 		}
-		b, err := json.Marshal(APIResponse{
-			Success: true,
-			Data: map[string]any{
-				"source":              "Simulated (sandbox)",
-				"is_simulated":        true,
-				"provider":            "monnify-sandbox-simulated",
-				"pay_cycle_id":        res.PayCycle.ID,
-				"incoming_payment_id": res.PayCycle.IncomingPaymentID,
-				"allocated_kobo":      res.PayCycle.AllocatedKobo,
-				"remaining_kobo":      res.PayCycle.UnallocatedKobo,
-				"status":              res.PayCycle.Status,
-			},
+		b, err := marshalSuccessResponse(map[string]any{
+			"source":              "Simulated (sandbox)",
+			"is_simulated":        true,
+			"provider":            "monnify-sandbox-simulated",
+			"pay_cycle_id":        res.PayCycle.ID,
+			"incoming_payment_id": res.PayCycle.IncomingPaymentID,
+			"allocated_kobo":      res.PayCycle.AllocatedKobo,
+			"remaining_kobo":      res.PayCycle.UnallocatedKobo,
+			"status":              res.PayCycle.Status,
 		})
 		return http.StatusOK, b, err
 	})
