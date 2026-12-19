@@ -10,6 +10,7 @@ import { PageSkeleton } from '../components/ui/Skeleton'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { useToast } from '../components/ui/toast-context'
 import { formatKoboToNaira } from '../lib/money'
+import { mapStatusDisplay } from '../lib/status'
 
 const WALLET_TINTS = [
   'var(--color-wallet-green-bg)',
@@ -69,8 +70,12 @@ export function DashboardPage() {
   }
 
   const firstName = data?.profile.full_name?.split(' ')[0] || 'there'
-  const needsKyc = data ? data.profile.kyc_status !== 'approved' : false
+  const kycStatus = data?.profile.kyc_status
+  const needsKyc = data ? kycStatus !== 'approved' && kycStatus !== 'verified' : false
+  const kycActionRequired = kycStatus === 'rejected' || kycStatus === 'failed'
   const needsSalaryAccount = data ? !data.salary_account : false
+  const provisioningPending = data?.salary_account?.status === 'pending'
+  const providerUnavailable = data?.setup_prompts?.some((p) => /provider/i.test(p)) ?? false
 
   return (
     <AppShell
@@ -139,24 +144,42 @@ export function DashboardPage() {
             </div>
           </section>
 
-          {needsKyc || needsSalaryAccount ? (
+          {needsKyc || needsSalaryAccount || provisioningPending || providerUnavailable ? (
             <section className="ps-card" style={{ borderColor: 'var(--color-blue-200)', background: 'var(--color-blue-50)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
                 <div>
                   <strong style={{ color: 'var(--color-blue-850)' }}>
-                    {needsKyc ? 'Complete KYC Verification' : 'Provision your Salary Account'}
+                    {kycActionRequired
+                      ? 'KYC Action Required'
+                      : kycStatus === 'in_review'
+                        ? 'KYC Pending Review'
+                        : needsKyc
+                          ? 'Complete KYC Verification'
+                          : provisioningPending
+                            ? 'Salary Account Provisioning Pending'
+                            : providerUnavailable
+                              ? 'Payment Provider Unavailable'
+                              : 'Provision your Salary Account'}
                   </strong>
                   <p style={{ margin: '0.25rem 0 0', fontSize: '0.875rem', color: 'var(--color-gray-700)' }}>
-                    {needsKyc
-                      ? 'Verify your identity to unlock your dedicated salary account and activate automated split rules.'
-                      : 'Generate your dedicated bank account number so incoming salary deposits trigger your splits.'}
+                    {kycActionRequired
+                      ? 'Your previous verification attempt could not be approved. Please retry KYC with clear details.'
+                      : kycStatus === 'in_review'
+                        ? 'Your identity submission is awaiting review. Automated payouts stay paused until approved.'
+                        : needsKyc
+                          ? 'Verify your identity to unlock your dedicated salary account and activate automated split rules.'
+                          : provisioningPending
+                            ? 'Your dedicated salary account is being provisioned. Check back shortly.'
+                            : providerUnavailable
+                              ? 'Our payment provider is temporarily unavailable. Your existing balances are safe.'
+                              : 'Generate your dedicated bank account number so incoming salary deposits trigger your splits.'}
                   </p>
                 </div>
                 <Link
                   to={needsKyc ? '/onboarding/kyc' : '/onboarding/salary-account'}
                   className="ps-btn ps-btn-primary ps-btn-sm"
                 >
-                  {needsKyc ? 'Complete KYC' : 'Provision Account'}
+                  {needsKyc ? (kycActionRequired ? 'Retry KYC' : 'View KYC') : 'Salary Account'}
                 </Link>
               </div>
             </section>
@@ -205,6 +228,68 @@ export function DashboardPage() {
                 Next payday: {data.next_expected_salary_date || 'Not set'}{' '}
                 <StatusBadge label="expected, not confirmed" tone="info" />
               </div>
+            </div>
+          </section>
+
+          <section className="ps-grid-2" aria-label="Next split and recent activity">
+            <div className="ps-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                <h2 style={{ margin: 0, fontSize: '1.0625rem', color: 'var(--color-blue-850)' }}>Next Split</h2>
+                <StatusBadge label="expected, not confirmed" tone="info" />
+              </div>
+              <p style={{ margin: '0 0 0.75rem', fontSize: '0.9375rem', color: 'var(--color-gray-700)' }}>
+                Expected date: <strong>{data.next_expected_split_date || 'Not set'}</strong>
+              </p>
+              {data.recent_splits.length > 0 ? (
+                <p className="ps-field-hint" style={{ margin: '0 0 0.75rem' }}>
+                  Last execution: {data.recent_splits[0].Status} ({formatKoboToNaira(data.recent_splits[0].AllocatedKobo)} allocated)
+                </p>
+              ) : null}
+              <Link to="/splits" className="ps-btn ps-btn-outline ps-btn-sm">
+                View Splits &amp; Run Now
+              </Link>
+            </div>
+
+            <div className="ps-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                <h2 style={{ margin: 0, fontSize: '1.0625rem', color: 'var(--color-blue-850)' }}>Recent Activity</h2>
+                <Link to="/transactions" style={{ fontSize: '0.875rem', fontWeight: 600 }}>
+                  View all →
+                </Link>
+              </div>
+              {data.salary_received_kobo === 0 && data.recent_transactions.length === 0 ? (
+                <p className="ps-field-hint" style={{ margin: 0 }}>
+                  No salary received yet. Once your employer pays into your salary account, deposits and splits will appear here.
+                </p>
+              ) : (
+                <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: '0.5rem' }}>
+                  {data.recent_transactions.slice(0, 4).map((tx) => {
+                    const disp = mapStatusDisplay(tx.status, tx.sub_status)
+                    return (
+                      <li
+                        key={tx.id}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '0.5rem',
+                          borderBottom: '1px solid var(--color-gray-100)',
+                          paddingBottom: '0.35rem',
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontSize: '0.875rem', fontWeight: 600 }}>{tx.description || tx.type}</div>
+                          <div className="ps-field-hint">{tx.reference}</div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          <StatusBadge label={disp.label} tone={disp.tone} />
+                          <strong>{formatKoboToNaira(tx.amount_kobo)}</strong>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
             </div>
           </section>
 
