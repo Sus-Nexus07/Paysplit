@@ -1,0 +1,23 @@
+name: Background Sweeper
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger PaySplit sweeper
+        env:
+          BACKEND_URL: ${{ secrets.BACKEND_URL }}
+          SWEEP_SECRET: ${{ secrets.SWEEP_SECRET }}
+        run: |
+          if [ -z "$BACKEND_URL" ] || [ -z "$SWEEP_SECRET" ]; then
+            echo "BACKEND_URL and SWEEP_SECRET secrets are required" >&2
+            exit 1
+          fi
+          curl --fail-with-body --silent --show-error --max-time 60 \
+            -X POST "${BACKEND_URL%/}/internal/jobs/sweep" \
+            -H "X-Sweep-Secret: ${SWEEP_SECRET}"

@@ -13,10 +13,12 @@ import (
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/config"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/domain"
 	httpapi "github.com/Sus-Nexus07/Paysplit/backend/internal/http"
+	"github.com/Sus-Nexus07/Paysplit/backend/internal/migrate"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider/dojah"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider/hepaid"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider/monnify"
+	smtpnotifier "github.com/Sus-Nexus07/Paysplit/backend/internal/provider/smtp"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/repository"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/service"
 )
@@ -46,6 +48,35 @@ func main() {
 		}
 		defer pool.Close()
 
+		if cfg.RunMigrationsOnStart {
+			migCtx, migCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			migDir := os.Getenv("MIGRATIONS_DIR")
+			if migDir == "" {
+				migDir = "migrations"
+			}
+			conn, cErr := pool.Acquire(migCtx)
+			if cErr != nil {
+				migCancel()
+				logger.Error("failed to acquire DB connection for startup migrations", "error", cErr)
+				os.Exit(1)
+			}
+			if _, lErr := conn.Exec(migCtx, "SELECT pg_advisory_lock(74291038)"); lErr != nil {
+				conn.Release()
+				migCancel()
+				logger.Error("failed to acquire migration advisory lock", "error", lErr)
+				os.Exit(1)
+			}
+			applied, mErr := migrate.Apply(migCtx, pool, migDir)
+			_, _ = conn.Exec(migCtx, "SELECT pg_advisory_unlock(74291038)")
+			conn.Release()
+			migCancel()
+			if mErr != nil {
+				logger.Error("startup migrations failed", "error", mErr)
+				os.Exit(1)
+			}
+			logger.Info("startup migrations completed", "applied_count", len(applied))
+		}
+
 		pgStore := repository.NewPostgresStore(pool)
 		store = pgStore
 		pinger = pgStore
@@ -64,6 +95,25 @@ func main() {
 		UnverifiedSingleTxLimitKobo: domain.Kobo(cfg.UnverifiedSingleTxLimitKobo),
 	}
 	payCycleSvc := service.NewPayCycleServiceWithLimits(store, limits)
+	var emailSender service.EmailSenderPort
+	if cfg.SMTPHost != "" && cfg.SMTPFromEmail != "" && cfg.SMTPUsername != "" && cfg.SMTPPassword != "" {
+		sn, err := smtpnotifier.NewNotifier(smtpnotifier.Config{
+			Host:      cfg.SMTPHost,
+			Port:      cfg.SMTPPort,
+			Username:  cfg.SMTPUsername,
+			Password:  cfg.SMTPPassword,
+			FromEmail: cfg.SMTPFromEmail,
+			FromName:  cfg.SMTPFromName,
+		})
+		if err != nil {
+			logger.Warn("SMTP notifier disabled due to invalid config", "error", err)
+		} else {
+			emailSender = sn
+		}
+	} else {
+		logger.Info("SMTP_* not fully configured; transactional email notifications disabled")
+	}
+
 	var accountLookup service.AccountLookupPort
 	var orchestrator *service.PaymentOrchestrator
 	var monnifyClient *monnify.Client
@@ -96,6 +146,8 @@ func main() {
 				TransferExec:  adapter,
 				AccountLookup: adapter,
 				BankDir:       adapter,
+				EmailSender:   emailSender,
+				Logger:        logger,
 				WebhookParser: monnify.ParseServiceWebhookEvent,
 			})
 			if cfg.MonnifyEnv == "sandbox" {
@@ -138,6 +190,8 @@ func main() {
 	}
 
 	apiSvc := service.NewAPIService(store, payCycleSvc, accountLookup, limits, cfg.AppEnv)
+	apiSvc.SetManualKYCReview(cfg.EnableManualKYCReview)
+	apiSvc.SetEmailSender(emailSender, logger)
 
 	if cfg.DojahBaseURL != "" && cfg.DojahAppID != "" && cfg.DojahPrivateKey != "" {
 		djClient, err := dojah.NewClient(dojah.Config{
