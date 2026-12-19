@@ -1,5 +1,6 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthContext'
+import { ErrorBoundary } from './components/ui/ErrorBoundary'
 import { ToastProvider } from './components/ui/Toast'
 import { AdminPage } from './pages/admin/AdminPage'
 import { AdminUserDetailPage } from './pages/admin/AdminUserDetailPage'
@@ -26,12 +27,23 @@ import { WalletDetailPage } from './pages/wallets/WalletDetailPage'
 import { WalletsPage } from './pages/wallets/WalletsPage'
 import { AdminRoute, ProtectedRoute, PublicOnlyRoute, UnverifiedRoute } from './routes/guards'
 
+function RouteErrorShell() {
+  const location = useLocation()
+  return (
+    <ErrorBoundary scope="route" resetKey={location.pathname}>
+      <Outlet />
+    </ErrorBoundary>
+  )
+}
+
 export function App() {
   return (
-    <AuthProvider>
-      <ToastProvider>
-        <BrowserRouter>
-          <Routes>
+    <ErrorBoundary scope="app">
+      <AuthProvider>
+        <ToastProvider>
+          <BrowserRouter>
+            <Routes>
+              <Route element={<RouteErrorShell />}>
             <Route element={<PublicOnlyRoute />}>
               <Route path="/signin" element={<SignInPage />} />
               <Route path="/signup" element={<SignUpPage />} />
@@ -69,11 +81,13 @@ export function App() {
               </Route>
             </Route>
 
-            <Route path="*" element={<Navigate to="/dashboard" replace />} />
-          </Routes>
-        </BrowserRouter>
-      </ToastProvider>
-    </AuthProvider>
+              <Route path="*" element={<Navigate to="/dashboard" replace />} />
+              </Route>
+            </Routes>
+          </BrowserRouter>
+        </ToastProvider>
+      </AuthProvider>
+    </ErrorBoundary>
   )
 }
 
