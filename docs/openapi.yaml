@@ -349,10 +349,26 @@ paths:
         '200': { description: Updated preferences }
   /api/v1/kyc/start:
     post:
-      summary: Start KYC verification (503 until provider adapter configured)
+      summary: Verify Nigerian BVN or NIN with selfie via Dojah (liveness + selfie match + optional salary account provisioning)
       security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id_type, id_number, selfie]
+              properties:
+                id_type: { type: string, enum: [BVN, NIN] }
+                id_number: { type: string, description: 11-digit BVN or NIN (in-memory only, never stored) }
+                selfie: { type: string, description: Base64-encoded JPEG selfie (in-memory only, never stored) }
+                provision: { type: boolean, description: Optionally provision Monnify salary account immediately if approved }
       responses:
-        '503': { description: Provider not configured }
+        '200': { description: Verification outcome (approved, pending, or rejected) and optional salary_account }
+        '409': { description: Already approved or verification already in progress }
+        '422': { description: Invalid BVN/NIN or selfie format }
+        '429': { description: Rate limit or maximum verification attempts reached }
+        '503': { description: Dojah provider not configured }
   /api/v1/admin/users:
     get:
       summary: Admin list users with stats and eligibility (FR-30)
