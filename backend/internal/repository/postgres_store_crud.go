@@ -189,6 +189,70 @@ func (t *postgresTx) GetLatestKYCVerification(ctx context.Context, userID string
 	return v, nil
 }
 
+func (t *postgresTx) GetKYCVerificationByID(ctx context.Context, id string) (domain.KYCVerification, error) {
+	var v domain.KYCVerification
+	var status string
+	var metaRaw []byte
+	err := t.tx.QueryRow(ctx, `
+		SELECT id, user_id, provider, verification_type, status, COALESCE(provider_reference, ''),
+		       masked_id_number, failure_reason, metadata, verified_at, created_at, updated_at
+		FROM kyc_verifications
+		WHERE id = $1
+		FOR UPDATE
+	`, id).Scan(
+		&v.ID, &v.UserID, &v.Provider, &v.VerificationType, &status, &v.ProviderReference,
+		&v.MaskedIDNumber, &v.FailureReason, &metaRaw, &v.VerifiedAt, &v.CreatedAt, &v.UpdatedAt,
+	)
+	if err != nil {
+		return domain.KYCVerification{}, mapPGError(err)
+	}
+	v.Status = domain.KYCStatus(status)
+	if len(metaRaw) > 0 {
+		_ = json.Unmarshal(metaRaw, &v.Metadata)
+	}
+	return v, nil
+}
+
+func (t *postgresTx) ListPendingKYCVerifications(ctx context.Context, limit, offset int) ([]domain.KYCVerification, int, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	var total int
+	if err := t.tx.QueryRow(ctx, `SELECT COUNT(*) FROM kyc_verifications WHERE status IN ('in_review', 'pending')`).Scan(&total); err != nil {
+		return nil, 0, mapPGError(err)
+	}
+	rows, err := t.tx.Query(ctx, `
+		SELECT id, user_id, provider, verification_type, status, COALESCE(provider_reference, ''),
+		       masked_id_number, failure_reason, metadata, verified_at, created_at, updated_at
+		FROM kyc_verifications
+		WHERE status IN ('in_review', 'pending')
+		ORDER BY created_at DESC
+		LIMIT $1 OFFSET $2
+	`, limit, offset)
+	if err != nil {
+		return nil, 0, mapPGError(err)
+	}
+	defer rows.Close()
+	var out []domain.KYCVerification
+	for rows.Next() {
+		var v domain.KYCVerification
+		var status string
+		var metaRaw []byte
+		if err := rows.Scan(
+			&v.ID, &v.UserID, &v.Provider, &v.VerificationType, &status, &v.ProviderReference,
+			&v.MaskedIDNumber, &v.FailureReason, &metaRaw, &v.VerifiedAt, &v.CreatedAt, &v.UpdatedAt,
+		); err != nil {
+			return nil, 0, mapPGError(err)
+		}
+		v.Status = domain.KYCStatus(status)
+		if len(metaRaw) > 0 {
+			_ = json.Unmarshal(metaRaw, &v.Metadata)
+		}
+		out = append(out, v)
+	}
+	return out, total, mapPGError(rows.Err())
+}
+
 func (t *postgresTx) ListWallets(ctx context.Context, userID string) ([]domain.Wallet, error) {
 	rows, err := t.tx.Query(ctx, `
 		SELECT id, user_id, wallet_type, name, category, target_amount_kobo, description, currency, available_kobo, reserved_kobo, created_at, updated_at
@@ -962,6 +1026,10 @@ func (t *postgresTx) AdminListSalaryTransactions(ctx context.Context, filter Adm
 	if filter.UserID != "" {
 		args = append(args, filter.UserID)
 		base += fmt.Sprintf(" AND user_id = $%d", len(args))
+	}
+	if filter.Provider != "" {
+		args = append(args, filter.Provider)
+		base += fmt.Sprintf(" AND provider = $%d", len(args))
 	}
 	if filter.Status != "" {
 		args = append(args, filter.Status)

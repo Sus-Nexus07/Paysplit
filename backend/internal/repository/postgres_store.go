@@ -484,9 +484,9 @@ func (t *postgresTx) CreateNotification(ctx context.Context, n domain.Notificati
 		n.ID = NewUUID()
 	}
 	_, err := t.tx.Exec(ctx, `
-		INSERT INTO notifications (id, user_id, type, title, message, channel, is_read, email_sent)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-	`, n.ID, n.UserID, n.Type, n.Title, n.Message, n.Channel, n.IsRead, n.EmailSent)
+		INSERT INTO notifications (id, user_id, type, title, message, channel, is_read, email_sent, dedupe_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+	`, n.ID, n.UserID, n.Type, n.Title, n.Message, n.Channel, n.IsRead, n.EmailSent, nullableText(n.DedupeKey))
 	return mapPGError(err)
 }
 

@@ -469,6 +469,13 @@ func (t *memoryTx) UpdateTransfer(_ context.Context, transfer domain.Transfer) e
 }
 
 func (t *memoryTx) CreateNotification(_ context.Context, n domain.Notification) error {
+	if n.DedupeKey != "" {
+		for _, existing := range t.state.notifications {
+			if existing.DedupeKey == n.DedupeKey {
+				return domain.ErrDuplicateEvent
+			}
+		}
+	}
 	if n.ID == "" {
 		n.ID = newID("notif")
 	}

@@ -44,7 +44,7 @@ type StartKYCOutput struct {
 }
 
 func (s *APIService) StartKYC(ctx context.Context, in StartKYCInput, provisioner SalaryAccountProvisioner) (StartKYCOutput, error) {
-	if s.kycVerifier == nil {
+	if s.kycVerifier == nil && !s.enableManualKYCReview {
 		return StartKYCOutput{}, domain.ErrProviderNotConfigured
 	}
 	idType := strings.ToUpper(strings.TrimSpace(in.IDType))
@@ -56,15 +56,24 @@ func (s *APIService) StartKYC(ctx context.Context, in StartKYCInput, provisioner
 		return StartKYCOutput{}, fmt.Errorf("%w: id_number must be 11 digits", domain.ErrIdentityRequired)
 	}
 	selfie := strings.TrimSpace(in.SelfieB64)
-	if selfie == "" || len(selfie) > maxSelfieBase64Len {
-		return StartKYCOutput{}, fmt.Errorf("%w: selfie JPEG is required and must be under 2MB", domain.ErrIdentityRequired)
-	}
-	if !isValidBase64Image(selfie) {
-		return StartKYCOutput{}, fmt.Errorf("%w: selfie must be valid base64 image data", domain.ErrIdentityRequired)
+	if s.kycVerifier != nil {
+		if selfie == "" || len(selfie) > maxSelfieBase64Len {
+			return StartKYCOutput{}, fmt.Errorf("%w: selfie JPEG is required and must be under 2MB", domain.ErrIdentityRequired)
+		}
+		if !isValidBase64Image(selfie) {
+			return StartKYCOutput{}, fmt.Errorf("%w: selfie must be valid base64 image data", domain.ErrIdentityRequired)
+		}
 	}
 
 	maskedID := maskLast4Digits(idNumber)
 	now := time.Now().UTC()
+	manualFallback := s.kycVerifier == nil && s.enableManualKYCReview
+	initialStatus := domain.KYCPending
+	providerName := "dojah"
+	if manualFallback {
+		initialStatus = domain.KYCInReview
+		providerName = "manual_review"
+	}
 
 	var profile domain.Profile
 	var kycRec domain.KYCVerification
@@ -86,19 +95,28 @@ func (s *APIService) StartKYC(ctx context.Context, in StartKYCInput, provisioner
 		}
 		created, kErr := tx.CreateKYCVerification(ctx, domain.KYCVerification{
 			UserID:           in.UserID,
-			Provider:         "dojah",
+			Provider:         providerName,
 			VerificationType: strings.ToLower(idType),
-			Status:           domain.KYCPending,
+			Status:           initialStatus,
 			MaskedIDNumber:   maskedID,
-			Metadata:         map[string]any{},
+			Metadata:         map[string]any{"manual_review": manualFallback},
 			CreatedAt:        now,
 		})
 		if kErr != nil {
 			return kErr
 		}
 		kycRec = created
-		if uErr := tx.UpdateProfileKYCStatus(ctx, in.UserID, domain.KYCPending); uErr != nil {
+		if uErr := tx.UpdateProfileKYCStatus(ctx, in.UserID, initialStatus); uErr != nil {
 			return uErr
+		}
+		if manualFallback {
+			_ = tx.CreateNotification(ctx, domain.Notification{
+				UserID:  in.UserID,
+				Type:    "kyc_in_review",
+				Title:   "KYC submitted for review",
+				Message: "Your identity submission is pending manual review. You will be notified once reviewed.",
+				Channel: "in_app",
+			})
 		}
 		return tx.CreateAuditLog(ctx, domain.AuditLog{
 			UserID:       in.UserID,
@@ -109,12 +127,29 @@ func (s *APIService) StartKYC(ctx context.Context, in StartKYCInput, provisioner
 			Metadata: map[string]any{
 				"verification_type": strings.ToLower(idType),
 				"masked_id":         maskedID,
+				"manual_review":     manualFallback,
 			},
 			CreatedAt: now,
 		})
 	})
 	if err != nil {
 		return StartKYCOutput{}, err
+	}
+
+	if manualFallback {
+		DispatchEmail(ctx, s.store, s.emailSender, s.logger, in.UserID,
+			"kyc:"+kycRec.ID+":in_review", "kyc_status",
+			"PaySplit: KYC verification submitted for review",
+			"Your identity verification is pending review",
+			[]string{"ID Type: " + idType, "Masked ID: " + maskedID, "Status: Pending review"},
+			true,
+		)
+		return StartKYCOutput{
+			VerificationID: kycRec.ID,
+			Status:         domain.KYCInReview,
+			DisplayStatus:  domain.KYCInReview.DisplayStatus(),
+			MaskedID:       maskedID,
+		}, nil
 	}
 
 	// Call external verification provider outside any DB transaction.
@@ -261,6 +296,14 @@ func (s *APIService) StartKYC(ctx context.Context, in StartKYCInput, provisioner
 		FailureReason:  failureReason,
 	}
 
+	DispatchEmail(ctx, s.store, s.emailSender, s.logger, in.UserID,
+		"kyc:"+kycRec.ID+":"+string(finalStatus), "kyc_status",
+		"PaySplit: Identity verification "+finalStatus.DisplayStatus(),
+		"Identity verification update: "+finalStatus.DisplayStatus(),
+		[]string{"ID Type: " + idType, "Masked ID: " + maskedID, "Status: " + finalStatus.DisplayStatus()},
+		true,
+	)
+
 	if in.Provision && finalStatus == domain.KYCApproved && provisioner != nil {
 		sa, pErr := provisioner.ProvisionSalaryAccount(ctx, in.UserID, strings.ToLower(idType), idNumber)
 		if pErr != nil {
@@ -273,6 +316,96 @@ func (s *APIService) StartKYC(ctx context.Context, in StartKYCInput, provisioner
 	}
 
 	return out, nil
+}
+
+func (s *APIService) AdminListPendingKYCReviews(ctx context.Context, adminID string, limit, offset int) ([]domain.KYCVerification, int, error) {
+	var list []domain.KYCVerification
+	var total int
+	err := s.store.WithTx(ctx, func(tx repository.TxStore) error {
+		rows, cnt, err := tx.ListPendingKYCVerifications(ctx, limit, offset)
+		if err != nil {
+			return err
+		}
+		list = rows
+		total = cnt
+		return tx.CreateAuditLog(ctx, domain.AuditLog{
+			UserID:       adminID,
+			ActorType:    "user",
+			Action:       "admin_list_pending_kyc",
+			ResourceType: "kyc_verification",
+			Metadata:     map[string]any{"result_count": len(rows)},
+		})
+	})
+	return list, total, err
+}
+
+func (s *APIService) AdminReviewKYC(ctx context.Context, adminID, verificationID string, approve bool, reason string) (domain.KYCVerification, error) {
+	var updated domain.KYCVerification
+	err := s.store.WithTx(ctx, func(tx repository.TxStore) error {
+		v, err := tx.GetKYCVerificationByID(ctx, verificationID)
+		if err != nil {
+			return err
+		}
+		if v.Status != domain.KYCInReview && v.Status != domain.KYCPending {
+			return fmt.Errorf("%w: verification is already %s", domain.ErrConflict, v.Status)
+		}
+		now := time.Now().UTC()
+		if approve {
+			v.Status = domain.KYCApproved
+			v.FailureReason = ""
+			v.VerifiedAt = &now
+		} else {
+			if strings.TrimSpace(reason) == "" {
+				reason = "Rejected by compliance review"
+			}
+			v.Status = domain.KYCRejected
+			v.FailureReason = strings.TrimSpace(reason)
+		}
+		if err := tx.UpdateKYCVerification(ctx, v); err != nil {
+			return err
+		}
+		if err := tx.UpdateProfileKYCStatus(ctx, v.UserID, v.Status); err != nil {
+			return err
+		}
+		notifTitle := "Identity approved"
+		notifMsg := "Your identity verification has been approved."
+		if !approve {
+			notifTitle = "Identity verification requires action"
+			notifMsg = v.FailureReason
+		}
+		_ = tx.CreateNotification(ctx, domain.Notification{
+			UserID:  v.UserID,
+			Type:    "kyc_" + string(v.Status),
+			Title:   notifTitle,
+			Message: notifMsg,
+			Channel: "in_app",
+		})
+		if err := tx.CreateAuditLog(ctx, domain.AuditLog{
+			UserID:       adminID,
+			ActorType:    "user",
+			Action:       "admin_kyc_" + string(v.Status),
+			ResourceType: "kyc_verification",
+			ResourceID:   v.ID,
+			Metadata: map[string]any{
+				"target_user_id": v.UserID,
+				"reason":         v.FailureReason,
+			},
+		}); err != nil {
+			return err
+		}
+		updated = v
+		return nil
+	})
+	if err == nil {
+		DispatchEmail(ctx, s.store, s.emailSender, s.logger, updated.UserID,
+			"kyc:"+updated.ID+":"+string(updated.Status), "kyc_status",
+			"PaySplit: Identity verification "+updated.Status.DisplayStatus(),
+			"Identity verification update: "+updated.Status.DisplayStatus(),
+			[]string{"Masked ID: " + updated.MaskedIDNumber, "Status: " + updated.Status.DisplayStatus()},
+			true,
+		)
+	}
+	return updated, err
 }
 
 // NamesLooselyMatch compares a profile full name against the ID provider's returned full name:

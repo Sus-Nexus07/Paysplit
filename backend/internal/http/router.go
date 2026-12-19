@@ -138,6 +138,8 @@ func NewRouterWithDeps(cfg config.Config, logger *slog.Logger, deps RouterDeps) 
 
 		mux.Handle("GET /api/v1/transactions", protect(h.listTransactions))
 		mux.Handle("GET /api/v1/transactions/{id}", protect(h.getTransactionDetail))
+		mux.Handle("GET /api/v1/transactions/{id}/receipt", protect(h.getTransactionReceipt))
+		mux.Handle("GET /api/v1/statements", protect(h.getStatementsCSV))
 
 		mux.Handle("GET /api/v1/notifications", protect(h.listNotifications))
 		mux.Handle("POST /api/v1/notifications/{id}/read", protect(h.markNotificationRead))
@@ -151,7 +153,11 @@ func NewRouterWithDeps(cfg config.Config, logger *slog.Logger, deps RouterDeps) 
 		mux.Handle("GET /api/v1/admin/users/{id}", protectAdmin(h.adminGetUserDetail))
 		mux.Handle("GET /api/v1/admin/salary-transactions", protectAdmin(h.adminListSalaryTransactions))
 		mux.Handle("GET /api/v1/admin/reconciliation", protectAdmin(h.adminReconcileLedger))
+		mux.Handle("GET /api/v1/admin/simulate-payin", protectAdmin(h.adminListSimulatedPayIns))
 		mux.Handle("POST /api/v1/admin/simulate-payin", protectAdmin(h.adminSimulatePayIn))
+		mux.Handle("GET /api/v1/admin/kyc/pending", protectAdmin(h.adminListPendingKYC))
+		mux.Handle("POST /api/v1/admin/kyc/{id}/approve", protectAdmin(h.adminApproveKYC))
+		mux.Handle("POST /api/v1/admin/kyc/{id}/reject", protectAdmin(h.adminRejectKYC))
 
 		// Development-only pay-in stub (returns 404 in any non-development environment)
 		if cfg.AppEnv == "development" {

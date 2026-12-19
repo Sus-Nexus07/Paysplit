@@ -27,9 +27,10 @@ type Config struct {
 	RateLimitPerIPPerMin        int
 	RateLimitPerUserPerMin      int
 
-	DojahBaseURL    string
-	DojahAppID      string
-	DojahPrivateKey string
+	DojahBaseURL          string
+	DojahAppID            string
+	DojahPrivateKey       string
+	EnableManualKYCReview bool
 
 	HePaidBaseURL       string
 	HePaidSecretKey     string
@@ -47,6 +48,7 @@ type Config struct {
 
 	SweepSecret            string
 	PollingIntervalSeconds int
+	RunMigrationsOnStart   bool
 
 	SMTPHost      string
 	SMTPPort      int
@@ -124,9 +126,10 @@ func Load() (Config, error) {
 		RateLimitPerIPPerMin:        ipRateLimit,
 		RateLimitPerUserPerMin:      userRateLimit,
 
-		DojahBaseURL:    getEnvOrDefault("DOJAH_BASE_URL", "https://sandbox.dojah.io"),
-		DojahAppID:      strings.TrimSpace(os.Getenv("DOJAH_APP_ID")),
-		DojahPrivateKey: strings.TrimSpace(os.Getenv("DOJAH_PRIVATE_KEY")),
+		DojahBaseURL:          getEnvOrDefault("DOJAH_BASE_URL", "https://sandbox.dojah.io"),
+		DojahAppID:            strings.TrimSpace(os.Getenv("DOJAH_APP_ID")),
+		DojahPrivateKey:       strings.TrimSpace(os.Getenv("DOJAH_PRIVATE_KEY")),
+		EnableManualKYCReview: strings.EqualFold(strings.TrimSpace(os.Getenv("ENABLE_MANUAL_KYC_REVIEW")), "true"),
 
 		HePaidBaseURL:          strings.TrimSpace(os.Getenv("HEPAID_BASE_URL")),
 		HePaidSecretKey:        strings.TrimSpace(os.Getenv("HEPAID_SECRET_KEY")),
@@ -142,6 +145,7 @@ func Load() (Config, error) {
 		EnableSimulatedPayins:  strings.EqualFold(strings.TrimSpace(os.Getenv("ENABLE_SIMULATED_PAYINS")), "true"),
 		SweepSecret:            strings.TrimSpace(os.Getenv("SWEEP_SECRET")),
 		PollingIntervalSeconds: pollingInterval,
+		RunMigrationsOnStart:   strings.EqualFold(strings.TrimSpace(os.Getenv("RUN_MIGRATIONS_ON_START")), "true"),
 
 		SMTPHost:      getEnvOrDefault("SMTP_HOST", "smtp.zeptomail.com"),
 		SMTPPort:      smtpPort,
@@ -173,6 +177,9 @@ func (c Config) Validate() error {
 	}
 	if c.EnableSimulatedPayins && c.MonnifyEnv != "sandbox" {
 		return fmt.Errorf("ENABLE_SIMULATED_PAYINS=true is only permitted when MONNIFY_ENV=sandbox")
+	}
+	if c.EnableManualKYCReview && (c.AppEnv == "production" || c.MonnifyEnv == "live") {
+		return fmt.Errorf("ENABLE_MANUAL_KYC_REVIEW=true is not permitted in production or with MONNIFY_ENV=live")
 	}
 	if c.AppEnv == "production" {
 		if c.Debug {

@@ -577,6 +577,54 @@ func (h *apiHandlers) getTransactionDetail(w http.ResponseWriter, r *http.Reques
 	WriteJSON(w, http.StatusOK, rec)
 }
 
+func (h *apiHandlers) getTransactionReceipt(w http.ResponseWriter, r *http.Request) {
+	u, _ := UserFromContext(r.Context())
+	id := r.PathValue("id")
+	receipt, err := h.svc.GetTransactionReceipt(r.Context(), u.UserID, id)
+	if err != nil {
+		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, receipt)
+}
+
+func (h *apiHandlers) getStatementsCSV(w http.ResponseWriter, r *http.Request) {
+	u, _ := UserFromContext(r.Context())
+	q := r.URL.Query()
+	format := strings.ToLower(strings.TrimSpace(q.Get("format")))
+	if format != "" && format != "csv" {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "Only format=csv is supported")
+		return
+	}
+	var from, to *time.Time
+	if rawFrom := strings.TrimSpace(q.Get("from")); rawFrom != "" {
+		t, err := time.Parse(time.RFC3339, rawFrom)
+		if err != nil {
+			WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "from must be RFC3339 timestamp")
+			return
+		}
+		from = &t
+	}
+	if rawTo := strings.TrimSpace(q.Get("to")); rawTo != "" {
+		t, err := time.Parse(time.RFC3339, rawTo)
+		if err != nil {
+			WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "to must be RFC3339 timestamp")
+			return
+		}
+		to = &t
+	}
+
+	var buf bytes.Buffer
+	if err := h.svc.WriteStatementCSV(r.Context(), u.UserID, from, to, &buf); err != nil {
+		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="paysplit-statement.csv"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf.Bytes())
+}
+
 func (h *apiHandlers) listNotifications(w http.ResponseWriter, r *http.Request) {
 	u, _ := UserFromContext(r.Context())
 	limit, offset := parsePagination(r)
@@ -666,6 +714,51 @@ func (h *apiHandlers) startKYC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteJSON(w, http.StatusOK, out)
+}
+
+func (h *apiHandlers) adminListPendingKYC(w http.ResponseWriter, r *http.Request) {
+	u, _ := UserFromContext(r.Context())
+	limit, offset := parsePagination(r)
+	rows, total, err := h.svc.AdminListPendingKYCReviews(r.Context(), u.UserID, limit, offset)
+	if err != nil {
+		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{
+		"verifications": rows,
+		"total":         total,
+		"limit":         limit,
+		"offset":        offset,
+	})
+}
+
+func (h *apiHandlers) adminApproveKYC(w http.ResponseWriter, r *http.Request) {
+	u, _ := UserFromContext(r.Context())
+	id := r.PathValue("id")
+	res, err := h.svc.AdminReviewKYC(r.Context(), u.UserID, id, true, "")
+	if err != nil {
+		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, res)
+}
+
+func (h *apiHandlers) adminRejectKYC(w http.ResponseWriter, r *http.Request) {
+	u, _ := UserFromContext(r.Context())
+	id := r.PathValue("id")
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "Invalid request payload")
+		return
+	}
+	res, err := h.svc.AdminReviewKYC(r.Context(), u.UserID, id, false, req.Reason)
+	if err != nil {
+		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, res)
 }
 
 func (h *apiHandlers) adminListUsers(w http.ResponseWriter, r *http.Request) {
@@ -1011,6 +1104,26 @@ func (h *apiHandlers) devSimulatePayIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteJSON(w, http.StatusOK, res)
+}
+
+func (h *apiHandlers) adminListSimulatedPayIns(w http.ResponseWriter, r *http.Request) {
+	if !(strings.EqualFold(h.monnifyEnv, "sandbox") && h.enableSimulatedPayins) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "Endpoint not found")
+		return
+	}
+	adminUser, _ := UserFromContext(r.Context())
+	limit, offset := parsePagination(r)
+	runs, total, err := h.svc.AdminListSimulatedPayIns(r.Context(), adminUser.UserID, limit, offset)
+	if err != nil {
+		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{
+		"simulated_payins": runs,
+		"total":            total,
+		"limit":            limit,
+		"offset":           offset,
+	})
 }
 
 func (h *apiHandlers) adminSimulatePayIn(w http.ResponseWriter, r *http.Request) {

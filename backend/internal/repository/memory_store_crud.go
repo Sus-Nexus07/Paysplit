@@ -76,6 +76,33 @@ func (t *memoryTx) GetLatestKYCVerification(_ context.Context, userID string) (d
 	return latest, nil
 }
 
+func (t *memoryTx) GetKYCVerificationByID(_ context.Context, id string) (domain.KYCVerification, error) {
+	v, ok := t.state.kycVerifications[id]
+	if !ok {
+		return domain.KYCVerification{}, domain.ErrNotFound
+	}
+	return v, nil
+}
+
+func (t *memoryTx) ListPendingKYCVerifications(_ context.Context, limit, offset int) ([]domain.KYCVerification, int, error) {
+	var all []domain.KYCVerification
+	for _, v := range t.state.kycVerifications {
+		if v.Status == domain.KYCInReview || v.Status == domain.KYCPending {
+			all = append(all, v)
+		}
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].CreatedAt.After(all[j].CreatedAt) })
+	total := len(all)
+	if offset >= total {
+		return nil, total, nil
+	}
+	end := offset + limit
+	if limit <= 0 || end > total {
+		end = total
+	}
+	return all[offset:end], total, nil
+}
+
 func (t *memoryTx) GetOrCreateProfile(_ context.Context, userID, email string) (domain.Profile, error) {
 	if p, ok := t.state.profiles[userID]; ok {
 		return p, nil
@@ -651,6 +678,9 @@ func (t *memoryTx) AdminListSalaryTransactions(_ context.Context, filter AdminSa
 	var out []domain.IncomingPayment
 	for _, p := range t.state.incomingPayments {
 		if filter.UserID != "" && p.UserID != filter.UserID {
+			continue
+		}
+		if filter.Provider != "" && p.Provider != filter.Provider {
 			continue
 		}
 		if filter.Status != "" && p.Status != filter.Status {

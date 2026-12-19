@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -21,6 +22,8 @@ type PaymentOrchestrator struct {
 	transferExec  TransferExecutionPort
 	accountLookup AccountLookupPort
 	bankDir       BankDirectoryPort
+	emailSender   EmailSenderPort
+	logger        *slog.Logger
 	webhookParser func(rawBody []byte) (ParsedWebhookEvent, error)
 }
 
@@ -34,6 +37,8 @@ type PaymentOrchestratorDeps struct {
 	TransferExec  TransferExecutionPort
 	AccountLookup AccountLookupPort
 	BankDir       BankDirectoryPort
+	EmailSender   EmailSenderPort
+	Logger        *slog.Logger
 	WebhookParser func(rawBody []byte) (ParsedWebhookEvent, error)
 }
 
@@ -52,6 +57,8 @@ func NewPaymentOrchestrator(deps PaymentOrchestratorDeps) *PaymentOrchestrator {
 		transferExec:  deps.TransferExec,
 		accountLookup: deps.AccountLookup,
 		bankDir:       deps.BankDir,
+		emailSender:   deps.EmailSender,
+		logger:        deps.Logger,
 		webhookParser: deps.WebhookParser,
 	}
 }
@@ -267,6 +274,16 @@ func (o *PaymentOrchestrator) RecordIncomingCredit(
 				return err
 			}
 		}
+		DispatchEmail(ctx, o.store, o.emailSender, o.logger, userID,
+			"salary:"+paymentID, "salary_received",
+			"PaySplit: Salary deposit confirmed",
+			"Your salary deposit has been confirmed",
+			[]string{
+				"Amount: NGN " + FormatKoboAsNaira(amountKobo),
+				"Reference: " + providerRef,
+			},
+			false,
+		)
 	}
 	return nil
 }
@@ -344,17 +361,56 @@ func (o *PaymentOrchestrator) ApplyTransferOutcomeWithSubStatus(
 			effectiveFee = tr.FeeKobo
 		}
 		if effectiveFee > 0 {
-			return o.bookProviderFee(ctx, tr.UserID, "transfer_fee:"+tr.ID, tr.ID, "Organization provider fee for transfer", domain.LedgerExternalPayout, effectiveFee)
+			if err := o.bookProviderFee(ctx, tr.UserID, "transfer_fee:"+tr.ID, tr.ID, "Organization provider fee for transfer", domain.LedgerExternalPayout, effectiveFee); err != nil {
+				return err
+			}
 		}
+		DispatchEmail(ctx, o.store, o.emailSender, o.logger, tr.UserID,
+			"transfer_success:"+tr.ID, "disbursement_receipt",
+			"PaySplit: Disbursement receipt",
+			"Your scheduled disbursement succeeded",
+			[]string{
+				"Amount: NGN " + FormatKoboAsNaira(tr.AmountKobo),
+				"Reference: " + tr.ID,
+			},
+			false,
+		)
 		return nil
 	case "failed":
-		return o.payCycleSvc.FailTransfer(ctx, tr.ID, failureReason)
+		if err := o.payCycleSvc.FailTransfer(ctx, tr.ID, failureReason); err != nil {
+			return err
+		}
+		DispatchEmail(ctx, o.store, o.emailSender, o.logger, tr.UserID,
+			"transfer_failed:"+tr.ID, "failed_transfer_alert",
+			"PaySplit: Transfer failed — funds released",
+			"A scheduled transfer failed and funds were returned to your main account",
+			[]string{
+				"Amount: NGN " + FormatKoboAsNaira(tr.AmountKobo),
+				"Reference: " + tr.ID,
+				"Reason: " + failureReason,
+			},
+			true,
+		)
+		return nil
 	case "reversed":
 		// If we never saw success before reversed arrived, mark success first then reverse so ledger stays consistent.
 		if err := o.payCycleSvc.CompleteTransfer(ctx, tr.ID, providerRef); err != nil {
 			return err
 		}
-		return o.payCycleSvc.ReverseTransfer(ctx, tr.ID, failureReason)
+		if err := o.payCycleSvc.ReverseTransfer(ctx, tr.ID, failureReason); err != nil {
+			return err
+		}
+		DispatchEmail(ctx, o.store, o.emailSender, o.logger, tr.UserID,
+			"transfer_reversed:"+tr.ID, "failed_transfer_alert",
+			"PaySplit: Transfer reversed — funds returned",
+			"A transfer was reversed by the receiving bank and funds were returned to your main account",
+			[]string{
+				"Amount: NGN " + FormatKoboAsNaira(tr.AmountKobo),
+				"Reference: " + tr.ID,
+			},
+			true,
+		)
+		return nil
 	case "pending":
 		if subStatus == "awaiting_authorization" {
 			return o.store.WithTx(ctx, func(tx repository.TxStore) error {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -32,16 +33,28 @@ type AccountLookupPort interface {
 
 // APIService orchestrates customer, admin, and dev API operations over PaySplitStore.
 type APIService struct {
-	store         repository.PaySplitStore
-	payCycleSvc   *PayCycleService
-	accountLookup AccountLookupPort
-	kycVerifier   KYCVerifierPort
-	limits        TierLimitsConfig
-	appEnv        string
+	store                 repository.PaySplitStore
+	payCycleSvc           *PayCycleService
+	accountLookup         AccountLookupPort
+	kycVerifier           KYCVerifierPort
+	emailSender           EmailSenderPort
+	logger                *slog.Logger
+	enableManualKYCReview bool
+	limits                TierLimitsConfig
+	appEnv                string
 }
 
 func (s *APIService) SetKYCVerifier(v KYCVerifierPort) {
 	s.kycVerifier = v
+}
+
+func (s *APIService) SetManualKYCReview(enabled bool) {
+	s.enableManualKYCReview = enabled
+}
+
+func (s *APIService) SetEmailSender(sender EmailSenderPort, logger *slog.Logger) {
+	s.emailSender = sender
+	s.logger = logger
 }
 
 func NewAPIService(
@@ -1481,4 +1494,51 @@ func (s *APIService) AdminSimulatePayInTx(ctx context.Context, tx repository.TxS
 		IdempotencyKey:    "auto:" + paymentID,
 		TriggerType:       domain.TriggerAutomatic,
 	})
+}
+
+type SimulatedPayInRun struct {
+	Payment     domain.IncomingPayment      `json:"payment"`
+	PayCycle    *domain.PayCycle            `json:"pay_cycle,omitempty"`
+	Allocations []domain.PayCycleAllocation `json:"allocations,omitempty"`
+	Source      string                      `json:"source"`
+	IsSimulated bool                        `json:"is_simulated"`
+}
+
+func (s *APIService) AdminListSimulatedPayIns(ctx context.Context, adminID string, limit, offset int) ([]SimulatedPayInRun, int, error) {
+	var runs []SimulatedPayInRun
+	var total int
+	err := s.store.WithTx(ctx, func(tx repository.TxStore) error {
+		payments, cnt, err := tx.AdminListSalaryTransactions(ctx, repository.AdminSalaryFilter{
+			Provider: "monnify-sandbox-simulated",
+			Limit:    limit,
+			Offset:   offset,
+		})
+		if err != nil {
+			return err
+		}
+		total = cnt
+		runs = make([]SimulatedPayInRun, 0, len(payments))
+		for _, p := range payments {
+			run := SimulatedPayInRun{
+				Payment:     p,
+				Source:      "Simulated (sandbox)",
+				IsSimulated: true,
+			}
+			if pc, pcErr := tx.GetPayCycleByIncomingPayment(ctx, p.ID); pcErr == nil {
+				run.PayCycle = &pc
+				if allocs, aErr := tx.ListPayCycleAllocations(ctx, p.UserID, pc.ID); aErr == nil {
+					run.Allocations = allocs
+				}
+			}
+			runs = append(runs, run)
+		}
+		return tx.CreateAuditLog(ctx, domain.AuditLog{
+			UserID:       adminID,
+			ActorType:    "user",
+			Action:       "admin_list_simulated_payins",
+			ResourceType: "incoming_payment",
+			Metadata:     map[string]any{"result_count": len(runs)},
+		})
+	})
+	return runs, total, err
 }

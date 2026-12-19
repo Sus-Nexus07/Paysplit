@@ -27,12 +27,13 @@ type AdminUserFilter struct {
 }
 
 type AdminSalaryFilter struct {
-	UserID string
-	Status string
-	From   *time.Time
-	To     *time.Time
-	Limit  int
-	Offset int
+	UserID   string
+	Provider string
+	Status   string
+	From     *time.Time
+	To       *time.Time
+	Limit    int
+	Offset   int
 }
 
 // TxStore defines atomic operations executed within a single database transaction.
@@ -47,6 +48,8 @@ type TxStore interface {
 	UpdateKYCVerification(ctx context.Context, v domain.KYCVerification) error
 	CountKYCVerifications(ctx context.Context, userID string) (int, error)
 	GetLatestKYCVerification(ctx context.Context, userID string) (domain.KYCVerification, error)
+	GetKYCVerificationByID(ctx context.Context, id string) (domain.KYCVerification, error)
+	ListPendingKYCVerifications(ctx context.Context, limit, offset int) ([]domain.KYCVerification, int, error)
 	GetUserRole(ctx context.Context, userID string) (domain.UserRole, error)
 	GetCollectionAccount(ctx context.Context, userID string) (domain.CollectionAccount, error)
 	UpsertCollectionAccount(ctx context.Context, ca domain.CollectionAccount) (domain.CollectionAccount, error)
