@@ -480,14 +480,137 @@ func (t *postgresTx) UpdateTransfer(ctx context.Context, transfer domain.Transfe
 }
 
 func (t *postgresTx) CreateNotification(ctx context.Context, n domain.Notification) error {
+	_, err := t.CreateNotificationReturningID(ctx, n)
+	return err
+}
+
+func (t *postgresTx) CreateNotificationReturningID(ctx context.Context, n domain.Notification) (domain.Notification, error) {
 	if n.ID == "" {
 		n.ID = NewUUID()
 	}
+	if n.EmailStatus == "" {
+		n.EmailStatus = "none"
+	}
 	_, err := t.tx.Exec(ctx, `
-		INSERT INTO notifications (id, user_id, type, title, message, channel, is_read, email_sent, dedupe_key)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-	`, n.ID, n.UserID, n.Type, n.Title, n.Message, n.Channel, n.IsRead, n.EmailSent, nullableText(n.DedupeKey))
-	return mapPGError(err)
+		INSERT INTO notifications (id, user_id, type, title, message, channel, is_read, email_sent, email_status, dedupe_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+	`, n.ID, n.UserID, n.Type, n.Title, n.Message, n.Channel, n.IsRead, n.EmailSent, n.EmailStatus, nullableText(n.DedupeKey))
+	return n, mapPGError(err)
+}
+
+func (t *postgresTx) CreateEmailJob(ctx context.Context, job domain.EmailJob) (domain.EmailJob, error) {
+	if job.ID == "" {
+		job.ID = NewUUID()
+	}
+	if job.Status == "" {
+		job.Status = "pending"
+	}
+	if job.MaxAttempts <= 0 {
+		job.MaxAttempts = 5
+	}
+	if job.NextAttemptAt.IsZero() {
+		job.NextAttemptAt = time.Now().UTC()
+	}
+	_, err := t.tx.Exec(ctx, `
+		INSERT INTO email_jobs (
+			id, notification_id, user_id, dedupe_key, to_email, to_name, subject, text_body, html_body,
+			status, attempts, max_attempts, next_attempt_at, last_error
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+	`, job.ID, nullableUUID(job.NotificationID), job.UserID, job.DedupeKey, job.ToEmail, job.ToName, job.Subject, job.TextBody, job.HTMLBody,
+		job.Status, job.Attempts, job.MaxAttempts, job.NextAttemptAt, job.LastError)
+	return job, mapPGError(err)
+}
+
+func (t *postgresTx) ClaimDueEmailJobs(ctx context.Context, limit int) ([]domain.EmailJob, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	rows, err := t.tx.Query(ctx, `
+		WITH due AS (
+			SELECT id FROM email_jobs
+			WHERE status = 'pending' AND next_attempt_at <= NOW()
+			ORDER BY next_attempt_at ASC
+			LIMIT $1
+			FOR UPDATE SKIP LOCKED
+		)
+		UPDATE email_jobs ej
+		SET status = 'processing', updated_at = NOW()
+		FROM due
+		WHERE ej.id = due.id
+		RETURNING ej.id, COALESCE(ej.notification_id::text, ''), ej.user_id, ej.dedupe_key, ej.to_email, ej.to_name,
+		          ej.subject, ej.text_body, ej.html_body, ej.status, ej.attempts, ej.max_attempts,
+		          ej.next_attempt_at, ej.last_error, ej.created_at, ej.updated_at
+	`, limit)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	defer rows.Close()
+	out := make([]domain.EmailJob, 0)
+	for rows.Next() {
+		var j domain.EmailJob
+		if err := rows.Scan(
+			&j.ID, &j.NotificationID, &j.UserID, &j.DedupeKey, &j.ToEmail, &j.ToName,
+			&j.Subject, &j.TextBody, &j.HTMLBody, &j.Status, &j.Attempts, &j.MaxAttempts,
+			&j.NextAttemptAt, &j.LastError, &j.CreatedAt, &j.UpdatedAt,
+		); err != nil {
+			return nil, mapPGError(err)
+		}
+		out = append(out, j)
+	}
+	return out, mapPGError(rows.Err())
+}
+
+func (t *postgresTx) MarkEmailJobSent(ctx context.Context, jobID string) error {
+	var notifID string
+	err := t.tx.QueryRow(ctx, `
+		UPDATE email_jobs
+		SET status = 'sent', attempts = attempts + 1, last_error = '', updated_at = NOW()
+		WHERE id = $1
+		RETURNING COALESCE(notification_id::text, '')
+	`, jobID).Scan(&notifID)
+	if err != nil {
+		return mapPGError(err)
+	}
+	if notifID != "" {
+		_, err = t.tx.Exec(ctx, `
+			UPDATE notifications SET email_sent = TRUE, email_status = 'sent' WHERE id = $1
+		`, notifID)
+		if err != nil {
+			return mapPGError(err)
+		}
+	}
+	return nil
+}
+
+func (t *postgresTx) MarkEmailJobFailedOrRetry(ctx context.Context, jobID string, attempts int, nextAttemptAt *time.Time, lastErr string, finalFailed bool) error {
+	nextStatus := "pending"
+	if finalFailed {
+		nextStatus = "failed"
+	}
+	nextAt := time.Now().UTC()
+	if nextAttemptAt != nil {
+		nextAt = *nextAttemptAt
+	}
+	var notifID string
+	err := t.tx.QueryRow(ctx, `
+		UPDATE email_jobs
+		SET status = $2, attempts = $3, next_attempt_at = $4, last_error = $5, updated_at = NOW()
+		WHERE id = $1
+		RETURNING COALESCE(notification_id::text, '')
+	`, jobID, nextStatus, attempts, nextAt, lastErr).Scan(&notifID)
+	if err != nil {
+		return mapPGError(err)
+	}
+	if finalFailed && notifID != "" {
+		_, err = t.tx.Exec(ctx, `
+			UPDATE notifications SET email_sent = FALSE, email_status = 'failed' WHERE id = $1
+		`, notifID)
+		if err != nil {
+			return mapPGError(err)
+		}
+	}
+	return nil
 }
 
 func (t *postgresTx) CreateAuditLog(ctx context.Context, log domain.AuditLog) error {

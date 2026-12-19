@@ -13,7 +13,7 @@ import (
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/service"
 )
 
-const defaultSMTPTimeout = 10 * time.Second
+const defaultSMTPTimeout = 5 * time.Second
 
 type Config struct {
 	Host      string
@@ -63,9 +63,12 @@ func (n *Notifier) send(ctx context.Context, toEmail, toName, subject, textBody,
 		return fmt.Errorf("invalid header characters in email")
 	}
 
+	sendCtx, cancel := context.WithTimeout(ctx, n.cfg.Timeout)
+	defer cancel()
+
 	addr := fmt.Sprintf("%s:%d", n.cfg.Host, n.cfg.Port)
 	dialer := net.Dialer{Timeout: n.cfg.Timeout}
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	conn, err := dialer.DialContext(sendCtx, "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("smtp dial %s: %w", addr, err)
 	}

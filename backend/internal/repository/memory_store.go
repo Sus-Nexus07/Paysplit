@@ -35,6 +35,7 @@ type memoryState struct {
 	sweepRuns          []domain.SweepRun
 	kycVerifications   map[string]domain.KYCVerification
 	notifications      []domain.Notification
+	emailJobs          map[string]domain.EmailJob
 	notifPrefs         map[string]domain.NotificationPreferences
 	auditLogs          []domain.AuditLog
 }
@@ -61,6 +62,7 @@ func newMemoryState() memoryState {
 		webhookEvents:      make(map[string]domain.WebhookEvent),
 		notifPrefs:         make(map[string]domain.NotificationPreferences),
 		kycVerifications:   make(map[string]domain.KYCVerification),
+		emailJobs:          make(map[string]domain.EmailJob),
 	}
 }
 
@@ -71,6 +73,9 @@ func (s memoryState) clone() memoryState {
 	}
 	for k, v := range s.kycVerifications {
 		c.kycVerifications[k] = v
+	}
+	for k, v := range s.emailJobs {
+		c.emailJobs[k] = v
 	}
 	for k, v := range s.collectionAccounts {
 		c.collectionAccounts[k] = v
@@ -468,21 +473,125 @@ func (t *memoryTx) UpdateTransfer(_ context.Context, transfer domain.Transfer) e
 	return nil
 }
 
-func (t *memoryTx) CreateNotification(_ context.Context, n domain.Notification) error {
+func (t *memoryTx) CreateNotification(ctx context.Context, n domain.Notification) error {
+	_, err := t.CreateNotificationReturningID(ctx, n)
+	return err
+}
+
+func (t *memoryTx) CreateNotificationReturningID(_ context.Context, n domain.Notification) (domain.Notification, error) {
 	if n.DedupeKey != "" {
 		for _, existing := range t.state.notifications {
 			if existing.DedupeKey == n.DedupeKey {
-				return domain.ErrDuplicateEvent
+				return domain.Notification{}, domain.ErrDuplicateEvent
 			}
 		}
 	}
 	if n.ID == "" {
 		n.ID = newID("notif")
 	}
+	if n.EmailStatus == "" {
+		n.EmailStatus = "none"
+	}
 	if n.CreatedAt.IsZero() {
 		n.CreatedAt = time.Now().UTC()
 	}
 	t.state.notifications = append(t.state.notifications, n)
+	return n, nil
+}
+
+func (t *memoryTx) CreateEmailJob(_ context.Context, job domain.EmailJob) (domain.EmailJob, error) {
+	for _, existing := range t.state.emailJobs {
+		if existing.DedupeKey == job.DedupeKey {
+			return domain.EmailJob{}, domain.ErrDuplicateEvent
+		}
+	}
+	if job.ID == "" {
+		job.ID = newID("ejob")
+	}
+	if job.Status == "" {
+		job.Status = "pending"
+	}
+	if job.MaxAttempts <= 0 {
+		job.MaxAttempts = 5
+	}
+	now := time.Now().UTC()
+	if job.NextAttemptAt.IsZero() {
+		job.NextAttemptAt = now
+	}
+	if job.CreatedAt.IsZero() {
+		job.CreatedAt = now
+	}
+	job.UpdatedAt = now
+	t.state.emailJobs[job.ID] = job
+	return job, nil
+}
+
+func (t *memoryTx) ClaimDueEmailJobs(_ context.Context, limit int) ([]domain.EmailJob, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	now := time.Now().UTC()
+	out := make([]domain.EmailJob, 0)
+	for id, j := range t.state.emailJobs {
+		if j.Status == "pending" && !j.NextAttemptAt.After(now) {
+			j.Status = "processing"
+			j.UpdatedAt = now
+			t.state.emailJobs[id] = j
+			out = append(out, j)
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (t *memoryTx) MarkEmailJobSent(_ context.Context, jobID string) error {
+	j, ok := t.state.emailJobs[jobID]
+	if !ok {
+		return domain.ErrNotFound
+	}
+	j.Status = "sent"
+	j.Attempts++
+	j.LastError = ""
+	j.UpdatedAt = time.Now().UTC()
+	t.state.emailJobs[jobID] = j
+	if j.NotificationID != "" {
+		for i := range t.state.notifications {
+			if t.state.notifications[i].ID == j.NotificationID {
+				t.state.notifications[i].EmailSent = true
+				t.state.notifications[i].EmailStatus = "sent"
+			}
+		}
+	}
+	return nil
+}
+
+func (t *memoryTx) MarkEmailJobFailedOrRetry(_ context.Context, jobID string, attempts int, nextAttemptAt *time.Time, lastErr string, finalFailed bool) error {
+	j, ok := t.state.emailJobs[jobID]
+	if !ok {
+		return domain.ErrNotFound
+	}
+	if finalFailed {
+		j.Status = "failed"
+	} else {
+		j.Status = "pending"
+	}
+	j.Attempts = attempts
+	if nextAttemptAt != nil {
+		j.NextAttemptAt = *nextAttemptAt
+	}
+	j.LastError = lastErr
+	j.UpdatedAt = time.Now().UTC()
+	t.state.emailJobs[jobID] = j
+	if finalFailed && j.NotificationID != "" {
+		for i := range t.state.notifications {
+			if t.state.notifications[i].ID == j.NotificationID {
+				t.state.notifications[i].EmailSent = false
+				t.state.notifications[i].EmailStatus = "failed"
+			}
+		}
+	}
 	return nil
 }
 

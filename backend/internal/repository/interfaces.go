@@ -127,8 +127,13 @@ type TxStore interface {
 	GetTransactionByID(ctx context.Context, userID, txID string) (domain.TransactionRecord, error)
 
 	CreateNotification(ctx context.Context, n domain.Notification) error
+	CreateNotificationReturningID(ctx context.Context, n domain.Notification) (domain.Notification, error)
 	ListNotifications(ctx context.Context, userID string, limit, offset int) ([]domain.Notification, error)
 	MarkNotificationRead(ctx context.Context, userID, notificationID string) error
+	CreateEmailJob(ctx context.Context, job domain.EmailJob) (domain.EmailJob, error)
+	ClaimDueEmailJobs(ctx context.Context, limit int) ([]domain.EmailJob, error)
+	MarkEmailJobSent(ctx context.Context, jobID string) error
+	MarkEmailJobFailedOrRetry(ctx context.Context, jobID string, attempts int, nextAttemptAt *time.Time, lastErr string, finalFailed bool) error
 	GetNotificationPreferences(ctx context.Context, userID string) (domain.NotificationPreferences, error)
 	UpsertNotificationPreferences(ctx context.Context, prefs domain.NotificationPreferences) (domain.NotificationPreferences, error)
 

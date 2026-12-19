@@ -248,16 +248,36 @@ type Transfer struct {
 }
 
 type Notification struct {
-	ID        string
-	UserID    string
-	Type      string
-	Title     string
-	Message   string
-	Channel   string
-	IsRead    bool
-	EmailSent bool
-	DedupeKey string
-	CreatedAt time.Time
+	ID          string
+	UserID      string
+	Type        string
+	Title       string
+	Message     string
+	Channel     string
+	IsRead      bool
+	EmailSent   bool
+	EmailStatus string
+	DedupeKey   string
+	CreatedAt   time.Time
+}
+
+type EmailJob struct {
+	ID             string
+	NotificationID string
+	UserID         string
+	DedupeKey      string
+	ToEmail        string
+	ToName         string
+	Subject        string
+	TextBody       string
+	HTMLBody       string
+	Status         string // pending, processing, sent, failed
+	Attempts       int
+	MaxAttempts    int
+	NextAttemptAt  time.Time
+	LastError      string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 type AuditLog struct {
