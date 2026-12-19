@@ -33,6 +33,7 @@ type memoryState struct {
 	transferAttempts   []domain.TransferAttempt
 	webhookEvents      map[string]domain.WebhookEvent
 	sweepRuns          []domain.SweepRun
+	kycVerifications   map[string]domain.KYCVerification
 	notifications      []domain.Notification
 	notifPrefs         map[string]domain.NotificationPreferences
 	auditLogs          []domain.AuditLog
@@ -59,6 +60,7 @@ func newMemoryState() memoryState {
 		transfers:          make(map[string]domain.Transfer),
 		webhookEvents:      make(map[string]domain.WebhookEvent),
 		notifPrefs:         make(map[string]domain.NotificationPreferences),
+		kycVerifications:   make(map[string]domain.KYCVerification),
 	}
 }
 
@@ -66,6 +68,9 @@ func (s memoryState) clone() memoryState {
 	c := newMemoryState()
 	for k, v := range s.profiles {
 		c.profiles[k] = v
+	}
+	for k, v := range s.kycVerifications {
+		c.kycVerifications[k] = v
 	}
 	for k, v := range s.collectionAccounts {
 		c.collectionAccounts[k] = v

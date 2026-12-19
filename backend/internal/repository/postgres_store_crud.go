@@ -91,6 +91,104 @@ func (t *postgresTx) CreateWallet(ctx context.Context, w domain.Wallet) (domain.
 	`, w.ID, w.UserID, string(w.WalletType), w.Name, w.Category, target, w.Description))
 }
 
+func (t *postgresTx) UpdateProfileKYCStatus(ctx context.Context, userID string, status domain.KYCStatus) error {
+	tag, err := t.tx.Exec(ctx, `
+		UPDATE profiles
+		SET kyc_status = $1, updated_at = NOW()
+		WHERE id = $2
+	`, string(status), userID)
+	if err != nil {
+		return mapPGError(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (t *postgresTx) CreateKYCVerification(ctx context.Context, v domain.KYCVerification) (domain.KYCVerification, error) {
+	if v.ID == "" {
+		v.ID = NewUUID()
+	}
+	if v.Provider == "" {
+		v.Provider = "dojah"
+	}
+	metaBytes, err := json.Marshal(v.Metadata)
+	if err != nil {
+		metaBytes = []byte("{}")
+	}
+	var status string
+	err = t.tx.QueryRow(ctx, `
+		INSERT INTO kyc_verifications (
+			id, user_id, provider, verification_type, status, provider_reference,
+			masked_id_number, failure_reason, metadata, verified_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
+		RETURNING id, user_id, provider, verification_type, status, COALESCE(provider_reference, ''),
+		          masked_id_number, failure_reason, verified_at, created_at, updated_at
+	`, v.ID, v.UserID, v.Provider, v.VerificationType, string(v.Status),
+		nullableText(v.ProviderReference), v.MaskedIDNumber, v.FailureReason, string(metaBytes), v.VerifiedAt,
+	).Scan(
+		&v.ID, &v.UserID, &v.Provider, &v.VerificationType, &status, &v.ProviderReference,
+		&v.MaskedIDNumber, &v.FailureReason, &v.VerifiedAt, &v.CreatedAt, &v.UpdatedAt,
+	)
+	if err != nil {
+		return domain.KYCVerification{}, mapPGError(err)
+	}
+	v.Status = domain.KYCStatus(status)
+	return v, nil
+}
+
+func (t *postgresTx) UpdateKYCVerification(ctx context.Context, v domain.KYCVerification) error {
+	metaBytes, err := json.Marshal(v.Metadata)
+	if err != nil {
+		metaBytes = []byte("{}")
+	}
+	tag, err := t.tx.Exec(ctx, `
+		UPDATE kyc_verifications
+		SET status = $1, provider_reference = $2, failure_reason = $3,
+		    metadata = $4::jsonb, verified_at = $5, updated_at = NOW()
+		WHERE id = $6 AND user_id = $7
+	`, string(v.Status), nullableText(v.ProviderReference), v.FailureReason, string(metaBytes), v.VerifiedAt, v.ID, v.UserID)
+	if err != nil {
+		return mapPGError(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (t *postgresTx) CountKYCVerifications(ctx context.Context, userID string) (int, error) {
+	var cnt int
+	err := t.tx.QueryRow(ctx, `SELECT COUNT(*) FROM kyc_verifications WHERE user_id = $1`, userID).Scan(&cnt)
+	return cnt, mapPGError(err)
+}
+
+func (t *postgresTx) GetLatestKYCVerification(ctx context.Context, userID string) (domain.KYCVerification, error) {
+	var v domain.KYCVerification
+	var status string
+	var metaRaw []byte
+	err := t.tx.QueryRow(ctx, `
+		SELECT id, user_id, provider, verification_type, status, COALESCE(provider_reference, ''),
+		       masked_id_number, failure_reason, metadata, verified_at, created_at, updated_at
+		FROM kyc_verifications
+		WHERE user_id = $1
+		ORDER BY created_at DESC
+		LIMIT 1
+	`, userID).Scan(
+		&v.ID, &v.UserID, &v.Provider, &v.VerificationType, &status, &v.ProviderReference,
+		&v.MaskedIDNumber, &v.FailureReason, &metaRaw, &v.VerifiedAt, &v.CreatedAt, &v.UpdatedAt,
+	)
+	if err != nil {
+		return domain.KYCVerification{}, mapPGError(err)
+	}
+	v.Status = domain.KYCStatus(status)
+	if len(metaRaw) > 0 {
+		_ = json.Unmarshal(metaRaw, &v.Metadata)
+	}
+	return v, nil
+}
+
 func (t *postgresTx) ListWallets(ctx context.Context, userID string) ([]domain.Wallet, error) {
 	rows, err := t.tx.Query(ctx, `
 		SELECT id, user_id, wallet_type, name, category, target_amount_kobo, description, currency, available_kobo, reserved_kobo, created_at, updated_at

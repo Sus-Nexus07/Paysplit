@@ -40,6 +40,13 @@ type TxStore interface {
 	GetProfile(ctx context.Context, userID string) (domain.Profile, error)
 	GetOrCreateProfile(ctx context.Context, userID, email string) (domain.Profile, error)
 	UpdateProfileSettings(ctx context.Context, userID, country, phone string, expectedSalaryDay *int) (domain.Profile, error)
+	UpdateProfileKYCStatus(ctx context.Context, userID string, status domain.KYCStatus) error
+
+	// KYC Verifications
+	CreateKYCVerification(ctx context.Context, v domain.KYCVerification) (domain.KYCVerification, error)
+	UpdateKYCVerification(ctx context.Context, v domain.KYCVerification) error
+	CountKYCVerifications(ctx context.Context, userID string) (int, error)
+	GetLatestKYCVerification(ctx context.Context, userID string) (domain.KYCVerification, error)
 	GetUserRole(ctx context.Context, userID string) (domain.UserRole, error)
 	GetCollectionAccount(ctx context.Context, userID string) (domain.CollectionAccount, error)
 	UpsertCollectionAccount(ctx context.Context, ca domain.CollectionAccount) (domain.CollectionAccount, error)

@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -636,8 +637,35 @@ func (h *apiHandlers) updateNotificationPreferences(w http.ResponseWriter, r *ht
 	WriteJSON(w, http.StatusOK, prefs)
 }
 
-func (h *apiHandlers) startKYCStub(w http.ResponseWriter, r *http.Request) {
-	WriteDomainErrorCtx(r.Context(), w, h.logger, domain.ErrProviderNotConfigured)
+func (h *apiHandlers) startKYC(w http.ResponseWriter, r *http.Request) {
+	u, _ := UserFromContext(r.Context())
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
+	var req struct {
+		IDType    string `json:"id_type"`
+		IDNumber  string `json:"id_number"`
+		Selfie    string `json:"selfie"`
+		Provision bool   `json:"provision"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "Invalid request payload")
+		return
+	}
+	var provisioner service.SalaryAccountProvisioner
+	if h.orchestrator != nil {
+		provisioner = h.orchestrator
+	}
+	out, err := h.svc.StartKYC(r.Context(), service.StartKYCInput{
+		UserID:    u.UserID,
+		IDType:    req.IDType,
+		IDNumber:  req.IDNumber,
+		SelfieB64: req.Selfie,
+		Provision: req.Provision,
+	}, provisioner)
+	if err != nil {
+		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
 }
 
 func (h *apiHandlers) adminListUsers(w http.ResponseWriter, r *http.Request) {
@@ -1050,6 +1078,7 @@ func profileDTO(p domain.Profile) map[string]any {
 		"country":             p.Country,
 		"expected_salary_day": p.ExpectedSalaryDay,
 		"kyc_status":          p.KYCStatus,
+		"kyc_display_status":  p.KYCStatus.DisplayStatus(),
 		"created_at":          p.CreatedAt,
 		"updated_at":          p.UpdatedAt,
 	}

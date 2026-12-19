@@ -27,6 +27,39 @@ func (s KYCStatus) IsApproved() bool {
 	return s == KYCApproved || s == KYCVerified
 }
 
+// DisplayStatus maps normalized KYCStatus to the PRD UI display labels.
+func (s KYCStatus) DisplayStatus() string {
+	switch s {
+	case KYCApproved, KYCVerified:
+		return "Approved"
+	case KYCPending:
+		return "In progress"
+	case KYCInReview:
+		return "Pending review"
+	case KYCRejected:
+		return "Action required"
+	case KYCFailed:
+		return "Rejected"
+	default:
+		return "Not started"
+	}
+}
+
+type KYCVerification struct {
+	ID                string
+	UserID            string
+	Provider          string
+	VerificationType  string // "nin", "bvn", "liveness"
+	Status            KYCStatus
+	ProviderReference string
+	MaskedIDNumber    string
+	FailureReason     string
+	Metadata          map[string]any
+	VerifiedAt        *time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
 type WalletType string
 
 const (

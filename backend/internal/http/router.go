@@ -144,7 +144,7 @@ func NewRouterWithDeps(cfg config.Config, logger *slog.Logger, deps RouterDeps) 
 		mux.Handle("GET /api/v1/notifications/preferences", protect(h.getNotificationPreferences))
 		mux.Handle("PUT /api/v1/notifications/preferences", protect(h.updateNotificationPreferences))
 
-		mux.Handle("POST /api/v1/kyc/start", protectSensitive(h.startKYCStub))
+		mux.Handle("POST /api/v1/kyc/start", protectSensitive(h.startKYC))
 
 		// Admin routes (role verified from DB profiles table, never JWT claims)
 		mux.Handle("GET /api/v1/admin/users", protectAdmin(h.adminListUsers))

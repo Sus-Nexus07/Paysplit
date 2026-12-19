@@ -35,8 +35,13 @@ type APIService struct {
 	store         repository.PaySplitStore
 	payCycleSvc   *PayCycleService
 	accountLookup AccountLookupPort
+	kycVerifier   KYCVerifierPort
 	limits        TierLimitsConfig
 	appEnv        string
+}
+
+func (s *APIService) SetKYCVerifier(v KYCVerifierPort) {
+	s.kycVerifier = v
 }
 
 func NewAPIService(

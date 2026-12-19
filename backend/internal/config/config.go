@@ -200,6 +200,9 @@ func (c Config) Validate() error {
 		if c.SweepSecret == "" {
 			return fmt.Errorf("SWEEP_SECRET is required in production")
 		}
+		if c.DojahBaseURL == "" || c.DojahAppID == "" || c.DojahPrivateKey == "" {
+			return fmt.Errorf("DOJAH_BASE_URL, DOJAH_APP_ID, and DOJAH_PRIVATE_KEY are required in production")
+		}
 	}
 	return nil
 }

@@ -26,4 +26,5 @@ var (
 	ErrInvalidRecipient      = errors.New("bank account could not be verified")
 	ErrAmbiguousOutcome      = errors.New("ambiguous provider outcome")
 	ErrTemporaryFailure      = errors.New("temporary provider failure")
+	ErrRateLimitExceeded     = errors.New("rate limit exceeded")
 )

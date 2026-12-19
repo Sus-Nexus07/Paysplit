@@ -13,6 +13,8 @@ import (
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/config"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/domain"
 	httpapi "github.com/Sus-Nexus07/Paysplit/backend/internal/http"
+	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider"
+	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider/dojah"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider/hepaid"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/provider/monnify"
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/repository"
@@ -136,6 +138,28 @@ func main() {
 	}
 
 	apiSvc := service.NewAPIService(store, payCycleSvc, accountLookup, limits, cfg.AppEnv)
+
+	if cfg.DojahBaseURL != "" && cfg.DojahAppID != "" && cfg.DojahPrivateKey != "" {
+		djClient, err := dojah.NewClient(dojah.Config{
+			BaseURL:    cfg.DojahBaseURL,
+			AppID:      cfg.DojahAppID,
+			PrivateKey: cfg.DojahPrivateKey,
+		})
+		if err != nil {
+			logger.Error("failed to initialize Dojah client", "error", err)
+			os.Exit(1)
+		}
+		djAdapter := dojah.NewAdapter(djClient)
+		regionRouter := provider.NewCountryRegionRouter(
+			map[string]provider.VerificationProvider{"NG": djAdapter},
+			nil,
+		)
+		if _, err := regionRouter.SelectVerificationProvider("NG"); err == nil {
+			apiSvc.SetKYCVerifier(djAdapter)
+		}
+	} else {
+		logger.Warn("DOJAH_APP_ID or DOJAH_PRIVATE_KEY is not set; POST /api/v1/kyc/start will return 503")
+	}
 
 	router := httpapi.NewRouterWithDeps(cfg, logger, httpapi.RouterDeps{
 		APIService:    apiSvc,

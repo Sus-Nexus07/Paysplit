@@ -93,6 +93,8 @@ func WriteDomainErrorCtx(ctx context.Context, w http.ResponseWriter, logger *slo
 		WriteError(w, http.StatusForbidden, "KYC_REQUIRED", "KYC verification must be completed before performing this action")
 	case errors.Is(err, domain.ErrTierLimitExceeded):
 		WriteError(w, http.StatusUnprocessableEntity, "TIER_LIMIT_EXCEEDED", err.Error())
+	case errors.Is(err, domain.ErrRateLimitExceeded):
+		WriteError(w, http.StatusTooManyRequests, "RATE_LIMIT_EXCEEDED", "Too many verification attempts. Please try again later.")
 	case errors.Is(err, domain.ErrNotFound):
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "Resource not found")
 	case errors.Is(err, domain.ErrIdempotencyConflict):

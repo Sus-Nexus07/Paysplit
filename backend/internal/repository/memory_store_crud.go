@@ -10,6 +10,72 @@ import (
 	"github.com/Sus-Nexus07/Paysplit/backend/internal/domain"
 )
 
+func (t *memoryTx) UpdateProfileKYCStatus(_ context.Context, userID string, status domain.KYCStatus) error {
+	p, ok := t.state.profiles[userID]
+	if !ok {
+		return domain.ErrNotFound
+	}
+	p.KYCStatus = status
+	p.UpdatedAt = time.Now().UTC()
+	t.state.profiles[userID] = p
+	return nil
+}
+
+func (t *memoryTx) CreateKYCVerification(_ context.Context, v domain.KYCVerification) (domain.KYCVerification, error) {
+	for _, existing := range t.state.kycVerifications {
+		if existing.UserID == v.UserID && (existing.Status == domain.KYCPending || existing.Status == domain.KYCInReview) {
+			return domain.KYCVerification{}, domain.ErrConflict
+		}
+	}
+	if v.ID == "" {
+		v.ID = newID("kyc")
+	}
+	now := time.Now().UTC()
+	if v.CreatedAt.IsZero() {
+		v.CreatedAt = now
+	}
+	v.UpdatedAt = now
+	t.state.kycVerifications[v.ID] = v
+	return v, nil
+}
+
+func (t *memoryTx) UpdateKYCVerification(_ context.Context, v domain.KYCVerification) error {
+	existing, ok := t.state.kycVerifications[v.ID]
+	if !ok || existing.UserID != v.UserID {
+		return domain.ErrNotFound
+	}
+	v.UpdatedAt = time.Now().UTC()
+	t.state.kycVerifications[v.ID] = v
+	return nil
+}
+
+func (t *memoryTx) CountKYCVerifications(_ context.Context, userID string) (int, error) {
+	n := 0
+	for _, v := range t.state.kycVerifications {
+		if v.UserID == userID {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (t *memoryTx) GetLatestKYCVerification(_ context.Context, userID string) (domain.KYCVerification, error) {
+	var latest domain.KYCVerification
+	found := false
+	for _, v := range t.state.kycVerifications {
+		if v.UserID == userID {
+			if !found || v.CreatedAt.After(latest.CreatedAt) {
+				latest = v
+				found = true
+			}
+		}
+	}
+	if !found {
+		return domain.KYCVerification{}, domain.ErrNotFound
+	}
+	return latest, nil
+}
+
 func (t *memoryTx) GetOrCreateProfile(_ context.Context, userID, email string) (domain.Profile, error) {
 	if p, ok := t.state.profiles[userID]; ok {
 		return p, nil

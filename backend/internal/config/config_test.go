@@ -27,6 +27,8 @@ func TestConfigLoad_ProductionFailFastAndDebugOff(t *testing.T) {
 	t.Setenv("HEPAID_BASE_URL", "https://api.example.com/v1")
 	t.Setenv("HEPAID_SECRET_KEY", "hp_live_sk_test")
 	t.Setenv("SWEEP_SECRET", "sweep_secret_test")
+	t.Setenv("DOJAH_APP_ID", "dojah_app_test")
+	t.Setenv("DOJAH_PRIVATE_KEY", "dojah_key_test")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("expected valid production hepaid config, got %v", err)

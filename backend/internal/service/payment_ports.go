@@ -85,6 +85,30 @@ type BankDirectoryPort interface {
 	ListBanks(ctx context.Context, currency string) ([]BankInfo, error)
 }
 
+type KYCVerifyInput struct {
+	UserID      string
+	CountryCode string
+	IDType      string // "BVN" or "NIN"
+	IDNumber    string // 11 digits, in-memory only
+	SelfieB64   string // base64 JPEG, in-memory only
+}
+
+type KYCVerifyResult struct {
+	Provider          string
+	ProviderReference string
+	Status            domain.KYCStatus // pending, in_review, approved, rejected
+	MaskedID          string
+	ReturnedFullName  string
+	SelfieMatch       bool
+	SelfieConfidence  float64
+	LivenessPassed    bool
+	FailureReason     string
+}
+
+type KYCVerifierPort interface {
+	VerifyIdentity(ctx context.Context, in KYCVerifyInput) (KYCVerifyResult, error)
+}
+
 type ParsedWebhookEvent struct {
 	EventID           string
 	EventType         string // "virtual_account.credited", "transfer.succeeded", "transfer.failed", "transfer.reversed", etc.
