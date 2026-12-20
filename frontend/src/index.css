@@ -542,31 +542,33 @@ textarea {
 }
 
 .ps-landing-hero-wrap {
+  position: relative;
+  overflow: hidden;
   background:
-    radial-gradient(circle at 18% 72%, rgba(51, 167, 245, 0.22), transparent 48%),
-    radial-gradient(circle at 82% 28%, rgba(31, 100, 147, 0.28), transparent 50%),
-    linear-gradient(160deg, #040b12 0%, #071826 55%, #0b2438 100%);
+    radial-gradient(circle at 74% 58%, rgba(51, 167, 245, 0.22), transparent 52%),
+    radial-gradient(circle at 18% 82%, rgba(31, 100, 147, 0.14), transparent 46%),
+    linear-gradient(180deg, #000000 0%, #04070b 65%, #07131e 100%);
   color: #ffffff;
 }
 
 .ps-landing-nav {
   max-width: 1200px;
   margin: 0 auto;
-  padding: 1rem;
+  padding: 1.25rem 1.5rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 1.5rem;
 }
 
 .ps-landing-nav-links {
   display: flex;
   align-items: center;
-  gap: 1.5rem;
+  gap: 2rem;
 }
 
 .ps-landing-nav-link {
-  color: #d6e9f8;
+  color: #e2e8f0;
   font-size: 0.9375rem;
   font-weight: 500;
 }
@@ -578,23 +580,39 @@ textarea {
 .ps-landing-hero {
   max-width: 1200px;
   margin: 0 auto;
-  padding: 2.5rem 1rem 4rem;
+  padding: 2.5rem 1.5rem 4.5rem;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.15fr);
   gap: 2.5rem;
   align-items: center;
 }
 
+.ps-landing-laptop-wrap {
+  position: relative;
+}
+
 .ps-landing-laptop {
-  background: #0d1620;
-  border: 1px solid rgba(194, 229, 252, 0.22);
-  border-radius: 16px;
-  padding: 0.75rem;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  background: linear-gradient(180deg, #1b222c 0%, #0c1118 100%);
+  border: 1px solid rgba(194, 229, 252, 0.2);
+  border-radius: 18px 18px 10px 10px;
+  padding: 0.65rem 0.65rem 0.5rem;
+  box-shadow:
+    0 32px 72px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(255, 255, 255, 0.05) inset;
+  transform: perspective(1400px) rotateY(-12deg) rotateX(4deg) translateX(1.75rem) translateY(0.75rem);
+  transform-origin: center center;
+}
+
+.ps-landing-laptop-base {
+  height: 12px;
+  margin: 0 -0.85rem;
+  background: linear-gradient(180deg, #333c48 0%, #161b22 100%);
+  border-radius: 0 0 14px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 .ps-landing-screen {
-  background: #f8fafc;
+  background: #f7f7f7;
   color: var(--color-gray-850);
   border-radius: 10px;
   overflow: hidden;
@@ -605,24 +623,25 @@ textarea {
   max-width: 1200px;
   width: 100%;
   margin: 0 auto;
-  padding: 3.5rem 1rem;
+  padding: 3.5rem 1.5rem;
 }
 
 .ps-store-pill {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 0.875rem;
-  border-radius: var(--radius-md);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(255, 255, 255, 0.06);
-  color: #e2e8f0;
+  gap: 0.625rem;
+  padding: 0.55rem 0.95rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: #0a0f14;
+  color: #f8fafc;
   font-size: 0.8125rem;
+  line-height: 1.2;
 }
 
 .ps-landing-mobile-panel {
   display: none;
-  padding: 0.75rem 1rem 1rem;
+  padding: 0.75rem 1.5rem 1rem;
   border-top: 1px solid rgba(255, 255, 255, 0.12);
   flex-direction: column;
   gap: 0.75rem;
@@ -631,7 +650,13 @@ textarea {
 @media (max-width: 900px) {
   .ps-landing-hero {
     grid-template-columns: 1fr;
-    padding-top: 1.5rem;
+    padding: 1.75rem 1rem 3rem;
+  }
+  .ps-landing-laptop {
+    transform: none;
+  }
+  .ps-landing-laptop-base {
+    margin: 0 -0.25rem;
   }
 }
 

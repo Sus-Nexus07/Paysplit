@@ -40,8 +40,9 @@ describe('LandingPage', () => {
     expect(screen.getByRole('navigation', { name: 'Primary' })).toBeInTheDocument()
     expect(screen.getByRole('main')).toBeInTheDocument()
     expect(screen.getByRole('contentinfo')).toBeInTheDocument()
-    expect(screen.getByText(/Sample data — Sandbox preview/i)).toBeInTheDocument()
-    expect(screen.getByText(/App Store · Coming soon/i)).toBeInTheDocument()
+    expect(screen.getByText('Sample data')).toBeInTheDocument()
+    expect(screen.getByLabelText('App Store — Coming soon')).toBeInTheDocument()
+    expect(screen.getByLabelText('Google Play — Coming soon')).toBeInTheDocument()
 
     const loginLinks = screen.getAllByRole('link', { name: /Login/i })
     expect(loginLinks.some((l) => l.getAttribute('href') === '/signin')).toBe(true)

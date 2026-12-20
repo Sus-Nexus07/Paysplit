@@ -18,32 +18,35 @@ export default function LandingPage() {
         <header>
           <nav className="ps-landing-nav" aria-label="Primary">
             <Link to="/" className="ps-brand" style={{ color: '#ffffff' }}>
-              <span
+              <svg
                 aria-hidden="true"
-                style={{
-                  width: '28px',
-                  height: '28px',
-                  borderRadius: '9999px',
-                  background: 'linear-gradient(135deg, #33A7F5 0%, #1F6493 100%)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#fff',
-                  fontSize: '0.875rem',
-                  fontWeight: 800,
-                }}
+                width="30"
+                height="30"
+                viewBox="0 0 32 32"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
               >
-                P
-              </span>
+                <circle cx="16" cy="16" r="16" fill="#33A7F5" />
+                <path
+                  d="M9.5 21.5L16 9.5L22.5 21.5"
+                  stroke="#FFFFFF"
+                  strokeWidth="2.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M12 17.5H20"
+                  stroke="#FFFFFF"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                />
+              </svg>
               <span>Paysplit</span>
             </Link>
 
             <div className="ps-landing-nav-links">
               <a href="#about" className="ps-landing-nav-link">
                 About
-              </a>
-              <a href="#features" className="ps-landing-nav-link">
-                Features
               </a>
               <a href="#contact" className="ps-landing-nav-link">
                 Contact
@@ -83,9 +86,6 @@ export default function LandingPage() {
             <a href="#about" className="ps-landing-nav-link" onClick={() => setMobileMenuOpen(false)}>
               About
             </a>
-            <a href="#features" className="ps-landing-nav-link" onClick={() => setMobileMenuOpen(false)}>
-              Features
-            </a>
             <a href="#contact" className="ps-landing-nav-link" onClick={() => setMobileMenuOpen(false)}>
               Contact
             </a>
@@ -107,55 +107,36 @@ export default function LandingPage() {
         </header>
 
         <section className="ps-landing-hero" aria-labelledby="landing-hero-heading">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-            <div style={{ display: 'inline-flex', alignSelf: 'flex-start' }}>
-              <span
-                style={{
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  padding: '0.25rem 0.625rem',
-                  borderRadius: '9999px',
-                  background: 'rgba(51, 167, 245, 0.16)',
-                  color: '#c2e5fc',
-                  border: '1px solid rgba(51, 167, 245, 0.35)',
-                }}
-              >
-                Sandbox Preview · NGN Salary Splitting
-              </span>
-            </div>
-
-            <h1 id="landing-hero-heading" style={{ margin: 0, fontSize: 'clamp(2rem, 4vw, 3rem)', lineHeight: 1.12, color: '#ffffff' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem' }}>
+            <h1
+              id="landing-hero-heading"
+              style={{
+                margin: 0,
+                fontSize: 'clamp(2.25rem, 4.2vw, 3.35rem)',
+                fontWeight: 700,
+                lineHeight: 1.12,
+                letterSpacing: '-0.02em',
+                color: '#ffffff',
+              }}
+            >
               We automate salary partitions that ignite financial clarity.
             </h1>
 
-            <p style={{ margin: 0, fontSize: '1.0625rem', color: '#cbd5e1', maxWidth: '52ch' }}>
-              Route every NGN salary deposit into goal wallets and bank beneficiaries using priority-ordered fixed and percentage rules—backed by an immutable double-entry ledger. Sandbox environment only.
-            </p>
-
-            <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
-              {isAuthenticated ? (
-                <Link to="/dashboard" className="ps-btn ps-btn-primary ps-btn-md">
-                  Go to dashboard →
-                </Link>
-              ) : (
-                <>
-                  <Link to="/signup" className="ps-btn ps-btn-primary ps-btn-md">
-                    Get Started →
-                  </Link>
-                  <Link
-                    to="/signin"
-                    className="ps-btn ps-btn-outline ps-btn-md"
-                    style={{ color: '#ffffff', borderColor: 'rgba(255,255,255,0.3)', background: 'transparent' }}
-                  >
-                    Login
-                  </Link>
-                </>
-              )}
-            </div>
-
-            <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginTop: '0.25rem' }} aria-label="Mobile apps coming soon">
-              <span className="ps-store-pill">App Store · Coming soon</span>
-              <span className="ps-store-pill">Google Play · Coming soon</span>
+            <div style={{ display: 'flex', gap: '0.875rem', flexWrap: 'wrap' }} aria-label="Mobile apps coming soon">
+              <span className="ps-store-pill" title="Mobile app coming soon" aria-label="App Store — Coming soon">
+                <span aria-hidden="true" style={{ fontSize: '1.1rem' }}></span>
+                <span>
+                  <span style={{ display: 'block', fontSize: '0.625rem', color: '#94a3b8' }}>Coming soon</span>
+                  <strong style={{ fontWeight: 600 }}>App Store</strong>
+                </span>
+              </span>
+              <span className="ps-store-pill" title="Mobile app coming soon" aria-label="Google Play — Coming soon">
+                <span aria-hidden="true" style={{ fontSize: '1rem' }}>▶</span>
+                <span>
+                  <span style={{ display: 'block', fontSize: '0.625rem', color: '#94a3b8' }}>Coming soon</span>
+                  <strong style={{ fontWeight: 600 }}>Google Play</strong>
+                </span>
+              </span>
             </div>
           </div>
 
