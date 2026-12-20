@@ -26,20 +26,13 @@ export default function LandingPage() {
                 fill="none"
                 xmlns="http://www.w3.org/2000/svg"
               >
-                <circle cx="16" cy="16" r="16" fill="#33A7F5" />
-                <path
-                  d="M9.5 21.5L16 9.5L22.5 21.5"
-                  stroke="#FFFFFF"
-                  strokeWidth="2.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M12 17.5H20"
-                  stroke="#FFFFFF"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                />
+                <defs>
+                  <mask id="ps-split-circle-mask">
+                    <circle cx="16" cy="16" r="16" fill="#ffffff" />
+                    <path d="M2 27L27 2L30 5L5 30Z" fill="#000000" />
+                  </mask>
+                </defs>
+                <circle cx="16" cy="16" r="16" fill="#33A7F5" mask="url(#ps-split-circle-mask)" />
               </svg>
               <span>Paysplit</span>
             </Link>
@@ -107,31 +100,44 @@ export default function LandingPage() {
         </header>
 
         <section className="ps-landing-hero" aria-labelledby="landing-hero-heading">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem' }}>
+          <div className="ps-landing-hero-copy" style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem' }}>
             <h1
               id="landing-hero-heading"
               style={{
                 margin: 0,
-                fontSize: 'clamp(2.25rem, 4.2vw, 3.35rem)',
-                fontWeight: 700,
-                lineHeight: 1.12,
-                letterSpacing: '-0.02em',
+                fontSize: 'clamp(2.25rem, 4.1vw, 3.35rem)',
+                fontWeight: 400,
+                lineHeight: 1.08,
+                letterSpacing: '-0.025em',
                 color: '#ffffff',
               }}
             >
-              We automate salary partitions that ignite financial clarity.
+              We automate{' '}
+              <br />
+              salary partitions{' '}
+              <br />
+              that ignite{' '}
+              <br />
+              financial clarity.
             </h1>
 
             <div style={{ display: 'flex', gap: '0.875rem', flexWrap: 'wrap' }} aria-label="Mobile apps coming soon">
               <span className="ps-store-pill" title="Mobile app coming soon" aria-label="App Store — Coming soon">
-                <span aria-hidden="true" style={{ fontSize: '1.1rem' }}></span>
+                <svg aria-hidden="true" width="18" height="20" viewBox="0 0 18 20" fill="currentColor">
+                  <path d="M14.9 10.6c0-2.1 1.7-3.1 1.8-3.2-1-1.4-2.5-1.6-3-1.7-1.3-.1-2.5.8-3.1.8-.7 0-1.7-.8-2.8-.7-1.4 0-2.7.8-3.5 2.1-1.5 2.6-.4 6.5 1.1 8.6.7 1 1.6 2.2 2.7 2.1 1.1 0 1.5-.7 2.8-.7 1.3 0 1.7.7 2.8.7 1.2 0 1.9-1 2.6-2.1.8-1.2 1.2-2.4 1.2-2.4-.1 0-2.6-1-2.6-3.5zM12.8 4.2c.6-.7 1-1.7.9-2.7-.9 0-2 .6-2.6 1.3-.5.6-1 1.6-.9 2.6 1 .1 2-.5 2.6-1.2z" />
+                </svg>
                 <span>
                   <span style={{ display: 'block', fontSize: '0.625rem', color: '#94a3b8' }}>Coming soon</span>
                   <strong style={{ fontWeight: 600 }}>App Store</strong>
                 </span>
               </span>
               <span className="ps-store-pill" title="Mobile app coming soon" aria-label="Google Play — Coming soon">
-                <span aria-hidden="true" style={{ fontSize: '1rem' }}>▶</span>
+                <svg aria-hidden="true" width="18" height="20" viewBox="0 0 18 20" fill="none">
+                  <path d="M1.5 1.6C1.2 1.9 1 2.4 1 3v14c0 .6.2 1.1.5 1.4l.1.1 7.8-7.8v-.2L1.6 1.5l-.1.1z" fill="#33A7F5" />
+                  <path d="M12 13.1l-2.6-2.6v-.2L12 7.7l.1.1 3.1 1.7c.9.5.9 1.3 0 1.8l-3.1 1.7-.1.1z" fill="#FBBF24" />
+                  <path d="M12.1 13L9.4 10.4 1.5 18.3c.3.3.8.3 1.4 0l9.2-5.3z" fill="#F87171" />
+                  <path d="M12.1 7L2.9 1.7c-.6-.3-1.1-.3-1.4 0l7.9 7.9L12.1 7z" fill="#34D399" />
+                </svg>
                 <span>
                   <span style={{ display: 'block', fontSize: '0.625rem', color: '#94a3b8' }}>Coming soon</span>
                   <strong style={{ fontWeight: 600 }}>Google Play</strong>
