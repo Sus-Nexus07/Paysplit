@@ -260,11 +260,16 @@ func (h *apiHandlers) createBeneficiary(w http.ResponseWriter, r *http.Request) 
 		BankCode      string `json:"bank_code"`
 		AccountNumber string `json:"account_number"`
 		AccountName   string `json:"account_name"`
+		NameVerified  *bool  `json:"name_verified"`
 		Narration     string `json:"narration"`
 	}
 	if err := decodeJSONBody(w, r, &req); err != nil {
 		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "Invalid request payload")
 		return
+	}
+	nameVerified := true
+	if req.NameVerified != nil {
+		nameVerified = *req.NameVerified
 	}
 	b, err := h.svc.CreateBeneficiary(r.Context(), u.UserID, domain.Beneficiary{
 		Name:          req.Name,
@@ -273,6 +278,7 @@ func (h *apiHandlers) createBeneficiary(w http.ResponseWriter, r *http.Request) 
 		BankCode:      req.BankCode,
 		AccountNumber: req.AccountNumber,
 		AccountName:   req.AccountName,
+		NameVerified:  nameVerified,
 		Narration:     req.Narration,
 	})
 	if err != nil {
@@ -1205,6 +1211,7 @@ func beneficiaryDTO(b domain.Beneficiary) map[string]any {
 		"bank_code":             b.BankCode,
 		"account_number_masked": domain.MaskAccountNumber(b.AccountNumber),
 		"account_name":          b.AccountName,
+		"name_verified":         b.NameVerified,
 		"narration":             b.Narration,
 		"status":                b.Status,
 		"created_at":            b.CreatedAt,

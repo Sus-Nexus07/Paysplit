@@ -191,14 +191,16 @@ func main() {
 
 	apiSvc := service.NewAPIService(store, payCycleSvc, accountLookup, limits, cfg.AppEnv)
 	apiSvc.SetManualKYCReview(cfg.EnableManualKYCReview)
+	apiSvc.SetAllowUnverifiedBeneficiaryNames(cfg.AllowUnverifiedBeneficiaryNames)
 	apiSvc.SetEmailSender(emailSender, logger)
 
-	if cfg.EnableManualKYCReview || cfg.EnableSimulatedPayins {
+	if cfg.EnableManualKYCReview || cfg.EnableSimulatedPayins || cfg.AllowUnverifiedBeneficiaryNames {
 		logger.Warn("sandbox-only fallback flags enabled",
 			"payment_provider", cfg.PaymentProvider,
 			"payment_env", cfg.PaymentEnv(),
 			"manual_kyc_review", cfg.EnableManualKYCReview,
 			"simulated_payins", cfg.EnableSimulatedPayins,
+			"allow_unverified_beneficiary_names", cfg.AllowUnverifiedBeneficiaryNames,
 		)
 	}
 

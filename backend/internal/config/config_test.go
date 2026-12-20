@@ -89,6 +89,14 @@ func TestConfigLoad_ProductionFailFastAndDebugOff(t *testing.T) {
 	if !cfg3.EnableManualKYCReview || cfg3.PaymentEnv() != "sandbox" {
 		t.Fatalf("unexpected flags on cfg3: manual=%v paymentEnv=%s", cfg3.EnableManualKYCReview, cfg3.PaymentEnv())
 	}
+
+	t.Setenv("ENABLE_MANUAL_KYC_REVIEW", "false")
+	t.Setenv("ENABLE_SIMULATED_PAYINS", "false")
+	t.Setenv("ALLOW_UNVERIFIED_BENEFICIARY_NAMES", "true")
+	t.Setenv("MONNIFY_ENV", "live")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected ALLOW_UNVERIFIED_BENEFICIARY_NAMES=true with MONNIFY_ENV=live to fail fast")
+	}
 }
 
 func TestConfigValidate_RejectsWildcardCORS(t *testing.T) {

@@ -36,15 +36,16 @@ type Config struct {
 	HePaidSecretKey     string
 	HePaidWebhookSecret string
 
-	PaymentProvider       string
-	MonnifyBaseURL        string
-	MonnifyAPIKey         string
-	MonnifySecretKey      string
-	MonnifyContractCode   string
-	MonnifySourceAccount  string
-	MonnifyEnv            string
-	MonnifyWebhookAllowIP []string
-	EnableSimulatedPayins bool
+	PaymentProvider                 string
+	MonnifyBaseURL                  string
+	MonnifyAPIKey                   string
+	MonnifySecretKey                string
+	MonnifyContractCode             string
+	MonnifySourceAccount            string
+	MonnifyEnv                      string
+	MonnifyWebhookAllowIP           []string
+	EnableSimulatedPayins           bool
+	AllowUnverifiedBeneficiaryNames bool
 
 	SweepSecret            string
 	PollingIntervalSeconds int
@@ -131,21 +132,22 @@ func Load() (Config, error) {
 		DojahPrivateKey:       strings.TrimSpace(os.Getenv("DOJAH_PRIVATE_KEY")),
 		EnableManualKYCReview: strings.EqualFold(strings.TrimSpace(os.Getenv("ENABLE_MANUAL_KYC_REVIEW")), "true"),
 
-		HePaidBaseURL:          strings.TrimSpace(os.Getenv("HEPAID_BASE_URL")),
-		HePaidSecretKey:        strings.TrimSpace(os.Getenv("HEPAID_SECRET_KEY")),
-		HePaidWebhookSecret:    strings.TrimSpace(os.Getenv("HEPAID_WEBHOOK_SECRET")),
-		PaymentProvider:        strings.ToLower(getEnvOrDefault("PAYMENT_PROVIDER", "monnify")),
-		MonnifyBaseURL:         strings.TrimSpace(os.Getenv("MONNIFY_BASE_URL")),
-		MonnifyAPIKey:          strings.TrimSpace(os.Getenv("MONNIFY_API_KEY")),
-		MonnifySecretKey:       strings.TrimSpace(os.Getenv("MONNIFY_SECRET_KEY")),
-		MonnifyContractCode:    strings.TrimSpace(os.Getenv("MONNIFY_CONTRACT_CODE")),
-		MonnifySourceAccount:   strings.TrimSpace(os.Getenv("MONNIFY_SOURCE_ACCOUNT")),
-		MonnifyEnv:             strings.ToLower(getEnvOrDefault("MONNIFY_ENV", "sandbox")),
-		MonnifyWebhookAllowIP:  parseOrigins(os.Getenv("MONNIFY_WEBHOOK_ALLOWED_IPS"), ""),
-		EnableSimulatedPayins:  strings.EqualFold(strings.TrimSpace(os.Getenv("ENABLE_SIMULATED_PAYINS")), "true"),
-		SweepSecret:            strings.TrimSpace(os.Getenv("SWEEP_SECRET")),
-		PollingIntervalSeconds: pollingInterval,
-		RunMigrationsOnStart:   strings.EqualFold(strings.TrimSpace(os.Getenv("RUN_MIGRATIONS_ON_START")), "true"),
+		HePaidBaseURL:                   strings.TrimSpace(os.Getenv("HEPAID_BASE_URL")),
+		HePaidSecretKey:                 strings.TrimSpace(os.Getenv("HEPAID_SECRET_KEY")),
+		HePaidWebhookSecret:             strings.TrimSpace(os.Getenv("HEPAID_WEBHOOK_SECRET")),
+		PaymentProvider:                 strings.ToLower(getEnvOrDefault("PAYMENT_PROVIDER", "monnify")),
+		MonnifyBaseURL:                  strings.TrimSpace(os.Getenv("MONNIFY_BASE_URL")),
+		MonnifyAPIKey:                   strings.TrimSpace(os.Getenv("MONNIFY_API_KEY")),
+		MonnifySecretKey:                strings.TrimSpace(os.Getenv("MONNIFY_SECRET_KEY")),
+		MonnifyContractCode:             strings.TrimSpace(os.Getenv("MONNIFY_CONTRACT_CODE")),
+		MonnifySourceAccount:            strings.TrimSpace(os.Getenv("MONNIFY_SOURCE_ACCOUNT")),
+		MonnifyEnv:                      strings.ToLower(getEnvOrDefault("MONNIFY_ENV", "sandbox")),
+		MonnifyWebhookAllowIP:           parseOrigins(os.Getenv("MONNIFY_WEBHOOK_ALLOWED_IPS"), ""),
+		EnableSimulatedPayins:           strings.EqualFold(strings.TrimSpace(os.Getenv("ENABLE_SIMULATED_PAYINS")), "true"),
+		AllowUnverifiedBeneficiaryNames: strings.EqualFold(strings.TrimSpace(os.Getenv("ALLOW_UNVERIFIED_BENEFICIARY_NAMES")), "true"),
+		SweepSecret:                     strings.TrimSpace(os.Getenv("SWEEP_SECRET")),
+		PollingIntervalSeconds:          pollingInterval,
+		RunMigrationsOnStart:            strings.EqualFold(strings.TrimSpace(os.Getenv("RUN_MIGRATIONS_ON_START")), "true"),
 
 		SMTPHost:      getEnvOrDefault("SMTP_HOST", "smtp.zeptomail.com"),
 		SMTPPort:      smtpPort,
@@ -180,6 +182,9 @@ func (c Config) Validate() error {
 	}
 	if c.EnableManualKYCReview && !c.IsPaymentProviderSandbox() {
 		return fmt.Errorf("ENABLE_MANUAL_KYC_REVIEW=true is only permitted when the payment provider is in sandbox mode")
+	}
+	if c.AllowUnverifiedBeneficiaryNames && !c.IsPaymentProviderSandbox() {
+		return fmt.Errorf("ALLOW_UNVERIFIED_BENEFICIARY_NAMES=true is only permitted when the payment provider is in sandbox mode")
 	}
 	if c.AppEnv == "production" {
 		if c.Debug {

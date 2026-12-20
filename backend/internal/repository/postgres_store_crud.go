@@ -335,12 +335,12 @@ func (t *postgresTx) CreateBeneficiary(ctx context.Context, b domain.Beneficiary
 	var out domain.Beneficiary
 	var status string
 	err := t.tx.QueryRow(ctx, `
-		INSERT INTO beneficiaries (id, user_id, name, category, bank_name, bank_code, account_number, account_name, narration, status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-		RETURNING id, user_id, name, category, bank_name, bank_code, account_number, account_name, narration, status, created_at, updated_at
-	`, b.ID, b.UserID, b.Name, b.Category, b.BankName, b.BankCode, b.AccountNumber, b.AccountName, b.Narration, string(b.Status)).Scan(
+		INSERT INTO beneficiaries (id, user_id, name, category, bank_name, bank_code, account_number, account_name, name_verified, narration, status)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		RETURNING id, user_id, name, category, bank_name, bank_code, account_number, account_name, name_verified, narration, status, created_at, updated_at
+	`, b.ID, b.UserID, b.Name, b.Category, b.BankName, b.BankCode, b.AccountNumber, b.AccountName, b.NameVerified, b.Narration, string(b.Status)).Scan(
 		&out.ID, &out.UserID, &out.Name, &out.Category, &out.BankName, &out.BankCode,
-		&out.AccountNumber, &out.AccountName, &out.Narration, &status, &out.CreatedAt, &out.UpdatedAt,
+		&out.AccountNumber, &out.AccountName, &out.NameVerified, &out.Narration, &status, &out.CreatedAt, &out.UpdatedAt,
 	)
 	if err != nil {
 		return domain.Beneficiary{}, mapPGError(err)
@@ -351,7 +351,7 @@ func (t *postgresTx) CreateBeneficiary(ctx context.Context, b domain.Beneficiary
 
 func (t *postgresTx) ListBeneficiaries(ctx context.Context, userID string) ([]domain.Beneficiary, error) {
 	rows, err := t.tx.Query(ctx, `
-		SELECT id, user_id, name, category, bank_name, bank_code, account_number, account_name, narration, status, created_at, updated_at
+		SELECT id, user_id, name, category, bank_name, bank_code, account_number, account_name, name_verified, narration, status, created_at, updated_at
 		FROM beneficiaries
 		WHERE user_id = $1 AND status <> 'archived'
 		ORDER BY created_at DESC, id ASC
@@ -367,7 +367,7 @@ func (t *postgresTx) ListBeneficiaries(ctx context.Context, userID string) ([]do
 		var status string
 		if err := rows.Scan(
 			&b.ID, &b.UserID, &b.Name, &b.Category, &b.BankName, &b.BankCode,
-			&b.AccountNumber, &b.AccountName, &b.Narration, &status, &b.CreatedAt, &b.UpdatedAt,
+			&b.AccountNumber, &b.AccountName, &b.NameVerified, &b.Narration, &status, &b.CreatedAt, &b.UpdatedAt,
 		); err != nil {
 			return nil, mapPGError(err)
 		}
@@ -381,12 +381,12 @@ func (t *postgresTx) GetBeneficiaryByID(ctx context.Context, userID, beneficiary
 	var b domain.Beneficiary
 	var status string
 	err := t.tx.QueryRow(ctx, `
-		SELECT id, user_id, name, category, bank_name, bank_code, account_number, account_name, narration, status, created_at, updated_at
+		SELECT id, user_id, name, category, bank_name, bank_code, account_number, account_name, name_verified, narration, status, created_at, updated_at
 		FROM beneficiaries
 		WHERE id = $1 AND user_id = $2
 	`, beneficiaryID, userID).Scan(
 		&b.ID, &b.UserID, &b.Name, &b.Category, &b.BankName, &b.BankCode,
-		&b.AccountNumber, &b.AccountName, &b.Narration, &status, &b.CreatedAt, &b.UpdatedAt,
+		&b.AccountNumber, &b.AccountName, &b.NameVerified, &b.Narration, &status, &b.CreatedAt, &b.UpdatedAt,
 	)
 	if err != nil {
 		return domain.Beneficiary{}, mapPGError(err)

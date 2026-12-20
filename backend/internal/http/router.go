@@ -62,9 +62,10 @@ func NewRouterWithDeps(cfg config.Config, logger *slog.Logger, deps RouterDeps) 
 			"currency":    "NGN",
 			"unit":        "kobo",
 			"mode": map[string]any{
-				"payment_env":       cfg.PaymentEnv(),
-				"manual_kyc_review": cfg.EnableManualKYCReview,
-				"simulated_payins":  cfg.EnableSimulatedPayins,
+				"payment_env":                        cfg.PaymentEnv(),
+				"manual_kyc_review":                  cfg.EnableManualKYCReview,
+				"simulated_payins":                   cfg.EnableSimulatedPayins,
+				"allow_unverified_beneficiary_names": cfg.AllowUnverifiedBeneficiaryNames,
 			},
 		})
 	})

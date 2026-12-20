@@ -33,15 +33,16 @@ type AccountLookupPort interface {
 
 // APIService orchestrates customer, admin, and dev API operations over PaySplitStore.
 type APIService struct {
-	store                 repository.PaySplitStore
-	payCycleSvc           *PayCycleService
-	accountLookup         AccountLookupPort
-	kycVerifier           KYCVerifierPort
-	emailSender           EmailSenderPort
-	logger                *slog.Logger
-	enableManualKYCReview bool
-	limits                TierLimitsConfig
-	appEnv                string
+	store                           repository.PaySplitStore
+	payCycleSvc                     *PayCycleService
+	accountLookup                   AccountLookupPort
+	kycVerifier                     KYCVerifierPort
+	emailSender                     EmailSenderPort
+	logger                          *slog.Logger
+	enableManualKYCReview           bool
+	allowUnverifiedBeneficiaryNames bool
+	limits                          TierLimitsConfig
+	appEnv                          string
 }
 
 func (s *APIService) SetKYCVerifier(v KYCVerifierPort) {
@@ -50,6 +51,10 @@ func (s *APIService) SetKYCVerifier(v KYCVerifierPort) {
 
 func (s *APIService) SetManualKYCReview(enabled bool) {
 	s.enableManualKYCReview = enabled
+}
+
+func (s *APIService) SetAllowUnverifiedBeneficiaryNames(enabled bool) {
+	s.allowUnverifiedBeneficiaryNames = enabled
 }
 
 func (s *APIService) SetEmailSender(sender EmailSenderPort, logger *slog.Logger) {
@@ -388,6 +393,12 @@ func (s *APIService) CreateBeneficiary(ctx context.Context, userID string, b dom
 	if err := domain.ValidateBankAccountNumber(b.AccountNumber); err != nil {
 		return domain.Beneficiary{}, err
 	}
+	if !b.NameVerified && !s.allowUnverifiedBeneficiaryNames {
+		return domain.Beneficiary{}, fmt.Errorf("%w: unverified beneficiary names are not permitted in this mode", domain.ErrInvalidRule)
+	}
+	if !b.NameVerified && strings.TrimSpace(b.AccountName) == "" {
+		b.AccountName = b.Name
+	}
 
 	var out domain.Beneficiary
 	err := s.store.WithTx(ctx, func(tx repository.TxStore) error {
@@ -446,6 +457,12 @@ func (s *APIService) UpdateBeneficiary(ctx context.Context, userID string, b dom
 	if err := domain.ValidateBankAccountNumber(b.AccountNumber); err != nil {
 		return domain.Beneficiary{}, err
 	}
+	if !b.NameVerified && !s.allowUnverifiedBeneficiaryNames {
+		return domain.Beneficiary{}, fmt.Errorf("%w: unverified beneficiary names are not permitted in this mode", domain.ErrInvalidRule)
+	}
+	if !b.NameVerified && strings.TrimSpace(b.AccountName) == "" {
+		b.AccountName = b.Name
+	}
 	var out domain.Beneficiary
 	err := s.store.WithTx(ctx, func(tx repository.TxStore) error {
 		updated, err := tx.UpdateBeneficiary(ctx, b)
@@ -490,7 +507,22 @@ func (s *APIService) LookupBeneficiaryAccount(ctx context.Context, userID, bankC
 	if country == "" {
 		country = "NG"
 	}
-	return s.accountLookup.LookupAccountName(ctx, country, bankCode, accountNumber)
+	name, err := s.accountLookup.LookupAccountName(ctx, country, bankCode, accountNumber)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("beneficiary_lookup_failed",
+				"user_id", userID,
+				"bank_code", bankCode,
+				"masked_account", domain.MaskAccountNumber(accountNumber),
+				"error", err,
+			)
+		}
+		if errors.Is(err, domain.ErrInvalidRecipient) || errors.Is(err, domain.ErrProviderNotConfigured) {
+			return "", err
+		}
+		return "", fmt.Errorf("%w: %v", domain.ErrBeneficiaryLookupUnavailable, err)
+	}
+	return name, nil
 }
 
 // --- Split Rules (FR-14..17) ---

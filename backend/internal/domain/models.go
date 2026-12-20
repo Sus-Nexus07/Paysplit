@@ -158,18 +158,19 @@ type Wallet struct {
 }
 
 type Beneficiary struct {
-	ID            string
-	UserID        string
-	Name          string
-	Category      string
-	BankName      string
-	BankCode      string
-	AccountNumber string
-	AccountName   string
-	Narration     string
-	Status        BeneficiaryStatus
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	ID            string            `json:"id"`
+	UserID        string            `json:"user_id"`
+	Name          string            `json:"name"`
+	Category      string            `json:"category"`
+	BankName      string            `json:"bank_name"`
+	BankCode      string            `json:"bank_code"`
+	AccountNumber string            `json:"account_number"`
+	AccountName   string            `json:"account_name"`
+	NameVerified  bool              `json:"name_verified"`
+	Narration     string            `json:"narration"`
+	Status        BeneficiaryStatus `json:"status"`
+	CreatedAt     time.Time         `json:"created_at"`
+	UpdatedAt     time.Time         `json:"updated_at"`
 }
 
 type SplitRule struct {

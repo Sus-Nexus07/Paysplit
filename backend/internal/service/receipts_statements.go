@@ -26,6 +26,7 @@ type TransactionReceipt struct {
 	Source            string      `json:"source"`
 	IsSimulated       bool        `json:"is_simulated"`
 	Destination       string      `json:"destination,omitempty"`
+	UnverifiedName    bool        `json:"unverified_name,omitempty"`
 	RuleName          string      `json:"rule_name,omitempty"`
 	PayCycleID        string      `json:"pay_cycle_id,omitempty"`
 	ProviderReference string      `json:"provider_reference,omitempty"`
@@ -75,6 +76,11 @@ func (s *APIService) GetTransactionReceipt(ctx context.Context, userID, txID str
 						break
 					}
 				}
+			}
+		}
+		if rec.BeneficiaryID != "" {
+			if ben, bErr := tx.GetBeneficiaryByID(ctx, userID, rec.BeneficiaryID); bErr == nil && !ben.NameVerified {
+				receipt.UnverifiedName = true
 			}
 		}
 		return nil

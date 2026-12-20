@@ -221,6 +221,8 @@ func WriteDomainErrorCtx(ctx context.Context, w http.ResponseWriter, logger *slo
 		WriteError(w, http.StatusUnprocessableEntity, "INVALID_RECIPIENT", "No bank account matches that bank code and account number")
 	case errors.Is(err, domain.ErrProviderNotConfigured):
 		WriteError(w, http.StatusServiceUnavailable, "PROVIDER_NOT_CONFIGURED", "Provider not configured")
+	case errors.Is(err, domain.ErrBeneficiaryLookupUnavailable):
+		WriteError(w, http.StatusServiceUnavailable, "BENEFICIARY_LOOKUP_UNAVAILABLE", "Bank account verification is temporarily unavailable. Please try again shortly.")
 	case errors.Is(err, domain.ErrProviderUnavailable):
 		WriteError(w, http.StatusServiceUnavailable, "PROVIDER_UNAVAILABLE", "Verification is temporarily unavailable. Please try again shortly.")
 	default:

@@ -189,7 +189,20 @@ func (a *ServiceAdapter) ListBanks(ctx context.Context, _ string) ([]service.Ban
 func (a *ServiceAdapter) LookupAccountName(ctx context.Context, _, bankCode, accountNumber string) (string, error) {
 	res, err := a.Client.ValidateBankAccount(ctx, accountNumber, bankCode)
 	if err != nil {
-		return "", mapToDomainError(err)
+		var apiErr *APIError
+		if errors.As(err, &apiErr) {
+			msg := strings.ToLower(apiErr.ResponseMessage)
+			if !apiErr.Ambiguous && !apiErr.Temporary &&
+				(apiErr.HTTPStatus == 404 || apiErr.ResponseCode == "D03" ||
+					(apiErr.HTTPStatus == 400 && (strings.Contains(msg, "account") || strings.Contains(msg, "bank") || strings.Contains(msg, "invalid")))) {
+				return "", fmt.Errorf("%w: invalid recipient bank account", domain.ErrInvalidRecipient)
+			}
+		}
+		mapped := mapToDomainError(err)
+		if errors.Is(mapped, domain.ErrInvalidRecipient) {
+			return "", mapped
+		}
+		return "", fmt.Errorf("%w: %v", domain.ErrBeneficiaryLookupUnavailable, err)
 	}
 	if strings.TrimSpace(res.AccountName) == "" {
 		return "", fmt.Errorf("%w: could not resolve recipient account name", domain.ErrInvalidRecipient)
