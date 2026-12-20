@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthContext'
 import { ErrorBoundary } from './components/ui/ErrorBoundary'
@@ -27,6 +28,8 @@ import { WalletDetailPage } from './pages/wallets/WalletDetailPage'
 import { WalletsPage } from './pages/wallets/WalletsPage'
 import { AdminRoute, ProtectedRoute, PublicOnlyRoute, UnverifiedRoute } from './routes/guards'
 
+const LandingPage = lazy(() => import('./pages/LandingPage'))
+
 function RouteErrorShell() {
   const location = useLocation()
   return (
@@ -44,6 +47,14 @@ export function App() {
           <BrowserRouter>
             <Routes>
               <Route element={<RouteErrorShell />}>
+                <Route
+                  path="/"
+                  element={
+                    <Suspense fallback={<div role="status" aria-live="polite" style={{ padding: '2rem' }}>Loading...</div>}>
+                      <LandingPage />
+                    </Suspense>
+                  }
+                />
             <Route element={<PublicOnlyRoute />}>
               <Route path="/signin" element={<SignInPage />} />
               <Route path="/signup" element={<SignUpPage />} />
