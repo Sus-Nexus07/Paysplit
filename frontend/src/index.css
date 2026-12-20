@@ -544,14 +544,17 @@ textarea {
 .ps-landing-hero-wrap {
   position: relative;
   overflow: hidden;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
   background:
-    radial-gradient(circle at 74% 58%, rgba(51, 167, 245, 0.22), transparent 52%),
-    radial-gradient(circle at 18% 82%, rgba(31, 100, 147, 0.14), transparent 46%),
-    linear-gradient(180deg, #000000 0%, #04070b 65%, #07131e 100%);
+    radial-gradient(circle at 76% 56%, rgba(51, 167, 245, 0.2), transparent 46%),
+    #050507;
   color: #ffffff;
 }
 
 .ps-landing-nav {
+  width: 100%;
   max-width: 1200px;
   margin: 0 auto;
   padding: 1.25rem 1.5rem;
@@ -578,45 +581,67 @@ textarea {
 }
 
 .ps-landing-hero {
+  flex: 1;
+  width: 100%;
   max-width: 1200px;
   margin: 0 auto;
-  padding: 2.5rem 1.5rem 4.5rem;
+  padding: 1.5rem 1.5rem 0;
   display: grid;
-  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.15fr);
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.15fr);
   gap: 2.5rem;
   align-items: center;
 }
 
+.ps-landing-hero-copy {
+  padding-bottom: 3rem;
+}
+
 .ps-landing-laptop-wrap {
   position: relative;
+  align-self: end;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
 }
 
 .ps-landing-laptop {
-  background: linear-gradient(180deg, #1b222c 0%, #0c1118 100%);
-  border: 1px solid rgba(194, 229, 252, 0.2);
-  border-radius: 18px 18px 10px 10px;
-  padding: 0.65rem 0.65rem 0.5rem;
+  position: relative;
+  background: linear-gradient(180deg, #1d222b 0%, #0d1015 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px 16px 6px 6px;
+  padding: 0.55rem 0.42rem 0.35rem;
   box-shadow:
-    0 32px 72px rgba(0, 0, 0, 0.65),
-    0 0 0 1px rgba(255, 255, 255, 0.05) inset;
-  transform: perspective(1400px) rotateY(-12deg) rotateX(4deg) translateX(1.75rem) translateY(0.75rem);
-  transform-origin: center center;
+    0 34px 76px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+  transform: perspective(1150px) rotateY(-15deg) rotateX(6deg) translateX(3rem) translateY(1.35rem);
+  transform-origin: bottom right;
+}
+
+.ps-landing-laptop-notch {
+  position: absolute;
+  top: 0.2rem;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 28px;
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .ps-landing-laptop-base {
-  height: 12px;
-  margin: 0 -0.85rem;
-  background: linear-gradient(180deg, #333c48 0%, #161b22 100%);
-  border-radius: 0 0 14px 14px;
-  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  height: 10px;
+  margin: 0 -0.75rem;
+  background: linear-gradient(180deg, #2d343f 0%, #14181e 100%);
+  border-radius: 0 0 12px 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .ps-landing-screen {
   background: #f7f7f7;
   color: var(--color-gray-850);
-  border-radius: 10px;
+  border-radius: 9px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .ps-landing-section {
@@ -633,7 +658,7 @@ textarea {
   padding: 0.55rem 0.95rem;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.24);
-  background: #0a0f14;
+  background: #0a0c10;
   color: #f8fafc;
   font-size: 0.8125rem;
   line-height: 1.2;
@@ -648,9 +673,18 @@ textarea {
 }
 
 @media (max-width: 900px) {
+  .ps-landing-hero-wrap {
+    min-height: auto;
+  }
   .ps-landing-hero {
     grid-template-columns: 1fr;
-    padding: 1.75rem 1rem 3rem;
+    padding: 1.75rem 1rem 2.5rem;
+  }
+  .ps-landing-hero-copy {
+    padding-bottom: 0;
+  }
+  .ps-landing-laptop-wrap {
+    align-self: stretch;
   }
   .ps-landing-laptop {
     transform: none;
