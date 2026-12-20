@@ -103,7 +103,7 @@ func (s *APIService) UpdateMyProfile(ctx context.Context, userID, country, phone
 		return domain.Profile{}, err
 	}
 	if expectedSalaryDay != nil && (*expectedSalaryDay < 1 || *expectedSalaryDay > 31) {
-		return domain.Profile{}, fmt.Errorf("%w: expected_salary_day must be between 1 and 31", domain.ErrInvalidRule)
+		return domain.Profile{}, fmt.Errorf("%w: expected_salary_day must be between 1 and 31", domain.ErrValidation)
 	}
 
 	var updated domain.Profile
@@ -270,16 +270,16 @@ func (s *APIService) CreateWallet(ctx context.Context, userID, name, category, d
 	name = strings.TrimSpace(name)
 	category = strings.TrimSpace(category)
 	if name == "" || len(name) > 80 {
-		return domain.Wallet{}, fmt.Errorf("%w: wallet name must be 1-80 characters", domain.ErrInvalidRule)
+		return domain.Wallet{}, fmt.Errorf("%w: wallet name must be 1-80 characters", domain.ErrInvalidWallet)
 	}
 	if !domain.ValidWalletCategories[category] {
-		return domain.Wallet{}, fmt.Errorf("%w: unsupported wallet category %q", domain.ErrInvalidRule, category)
+		return domain.Wallet{}, fmt.Errorf("%w: unsupported wallet category %q", domain.ErrInvalidWallet, category)
 	}
 	if targetKobo != nil && (*targetKobo <= 0 || *targetKobo > domain.MaxKoboAmount) {
 		return domain.Wallet{}, fmt.Errorf("%w: target_amount_kobo must be positive", domain.ErrInvalidAmount)
 	}
 	if len(description) > 250 {
-		return domain.Wallet{}, fmt.Errorf("%w: description exceeds 250 characters", domain.ErrInvalidRule)
+		return domain.Wallet{}, fmt.Errorf("%w: description exceeds 250 characters", domain.ErrInvalidWallet)
 	}
 
 	var out domain.Wallet
@@ -336,17 +336,21 @@ func (s *APIService) GetWallet(ctx context.Context, userID, walletID string) (do
 func (s *APIService) UpdateWallet(ctx context.Context, userID, walletID, name, category, description string, targetKobo *domain.Kobo) (domain.Wallet, error) {
 	name = strings.TrimSpace(name)
 	category = strings.TrimSpace(category)
-	if name == "" || len(name) > 80 {
-		return domain.Wallet{}, fmt.Errorf("%w: wallet name must be 1-80 characters", domain.ErrInvalidRule)
-	}
-	if !domain.ValidWalletCategories[category] {
-		return domain.Wallet{}, fmt.Errorf("%w: unsupported wallet category %q", domain.ErrInvalidRule, category)
-	}
-	if targetKobo != nil && (*targetKobo <= 0 || *targetKobo > domain.MaxKoboAmount) {
-		return domain.Wallet{}, fmt.Errorf("%w: target_amount_kobo must be positive", domain.ErrInvalidAmount)
-	}
 	var out domain.Wallet
 	err := s.store.WithTx(ctx, func(tx repository.TxStore) error {
+		// Check ownership BEFORE validating request payload so cross-user calls always return 404.
+		if _, err := tx.GetWalletByID(ctx, userID, walletID); err != nil {
+			return err
+		}
+		if name == "" || len(name) > 80 {
+			return fmt.Errorf("%w: wallet name must be 1-80 characters", domain.ErrInvalidWallet)
+		}
+		if !domain.ValidWalletCategories[category] {
+			return fmt.Errorf("%w: unsupported wallet category %q", domain.ErrInvalidWallet, category)
+		}
+		if targetKobo != nil && (*targetKobo <= 0 || *targetKobo > domain.MaxKoboAmount) {
+			return fmt.Errorf("%w: target_amount_kobo must be positive", domain.ErrInvalidAmount)
+		}
 		w, err := tx.UpdateWalletDetails(ctx, domain.Wallet{
 			ID:               walletID,
 			UserID:           userID,
@@ -382,19 +386,19 @@ func (s *APIService) CreateBeneficiary(ctx context.Context, userID string, b dom
 	b.Narration = strings.TrimSpace(b.Narration)
 
 	if b.Name == "" || len(b.Name) > 80 {
-		return domain.Beneficiary{}, fmt.Errorf("%w: beneficiary name must be 1-80 characters", domain.ErrInvalidRule)
+		return domain.Beneficiary{}, fmt.Errorf("%w: beneficiary name must be 1-80 characters", domain.ErrInvalidBeneficiary)
 	}
 	if !domain.ValidBeneficiaryCategories[b.Category] {
-		return domain.Beneficiary{}, fmt.Errorf("%w: unsupported beneficiary category %q", domain.ErrInvalidRule, b.Category)
+		return domain.Beneficiary{}, fmt.Errorf("%w: unsupported beneficiary category %q", domain.ErrInvalidBeneficiary, b.Category)
 	}
 	if b.BankName == "" || b.BankCode == "" {
-		return domain.Beneficiary{}, fmt.Errorf("%w: bank_name and bank_code are required", domain.ErrInvalidRule)
+		return domain.Beneficiary{}, fmt.Errorf("%w: bank_name and bank_code are required", domain.ErrInvalidBeneficiary)
 	}
 	if err := domain.ValidateBankAccountNumber(b.AccountNumber); err != nil {
 		return domain.Beneficiary{}, err
 	}
 	if !b.NameVerified && !s.allowUnverifiedBeneficiaryNames {
-		return domain.Beneficiary{}, fmt.Errorf("%w: unverified beneficiary names are not permitted in this mode", domain.ErrInvalidRule)
+		return domain.Beneficiary{}, fmt.Errorf("%w: unverified beneficiary names are not permitted in this mode", domain.ErrInvalidBeneficiary)
 	}
 	if !b.NameVerified && strings.TrimSpace(b.AccountName) == "" {
 		b.AccountName = b.Name
@@ -444,27 +448,37 @@ func (s *APIService) GetBeneficiary(ctx context.Context, userID, beneficiaryID s
 	return b, rule, err
 }
 
-func (s *APIService) UpdateBeneficiary(ctx context.Context, userID string, b domain.Beneficiary) (domain.Beneficiary, error) {
+func (s *APIService) UpdateBeneficiary(ctx context.Context, userID string, b domain.Beneficiary, nameVerified *bool) (domain.Beneficiary, error) {
 	b.UserID = userID
 	b.Name = strings.TrimSpace(b.Name)
 	b.Category = strings.TrimSpace(b.Category)
 	b.BankName = strings.TrimSpace(b.BankName)
 	b.BankCode = strings.TrimSpace(b.BankCode)
 	b.AccountNumber = strings.TrimSpace(b.AccountNumber)
-	if b.Name == "" || !domain.ValidBeneficiaryCategories[b.Category] || b.BankName == "" || b.BankCode == "" {
-		return domain.Beneficiary{}, fmt.Errorf("%w: invalid beneficiary fields", domain.ErrInvalidRule)
-	}
-	if err := domain.ValidateBankAccountNumber(b.AccountNumber); err != nil {
-		return domain.Beneficiary{}, err
-	}
-	if !b.NameVerified && !s.allowUnverifiedBeneficiaryNames {
-		return domain.Beneficiary{}, fmt.Errorf("%w: unverified beneficiary names are not permitted in this mode", domain.ErrInvalidRule)
-	}
-	if !b.NameVerified && strings.TrimSpace(b.AccountName) == "" {
-		b.AccountName = b.Name
-	}
 	var out domain.Beneficiary
 	err := s.store.WithTx(ctx, func(tx repository.TxStore) error {
+		// Check ownership BEFORE validating request payload so cross-user calls always return 404.
+		existing, err := tx.GetBeneficiaryByID(ctx, userID, b.ID)
+		if err != nil {
+			return err
+		}
+		if nameVerified != nil {
+			b.NameVerified = *nameVerified
+		} else {
+			b.NameVerified = existing.NameVerified
+		}
+		if b.Name == "" || !domain.ValidBeneficiaryCategories[b.Category] || b.BankName == "" || b.BankCode == "" {
+			return fmt.Errorf("%w: invalid beneficiary fields", domain.ErrInvalidBeneficiary)
+		}
+		if err := domain.ValidateBankAccountNumber(b.AccountNumber); err != nil {
+			return err
+		}
+		if !b.NameVerified && !s.allowUnverifiedBeneficiaryNames {
+			return fmt.Errorf("%w: unverified beneficiary names are not permitted in this mode", domain.ErrInvalidBeneficiary)
+		}
+		if !b.NameVerified && strings.TrimSpace(b.AccountName) == "" {
+			b.AccountName = b.Name
+		}
 		updated, err := tx.UpdateBeneficiary(ctx, b)
 		if err != nil {
 			return err
@@ -488,7 +502,7 @@ func (s *APIService) LookupBeneficiaryAccount(ctx context.Context, userID, bankC
 		return "", err
 	}
 	if strings.TrimSpace(bankCode) == "" {
-		return "", fmt.Errorf("%w: bank_code is required", domain.ErrInvalidRule)
+		return "", fmt.Errorf("%w: bank_code is required", domain.ErrInvalidBeneficiary)
 	}
 	if s.accountLookup == nil {
 		return "", domain.ErrProviderNotConfigured
@@ -1122,6 +1136,14 @@ func (s *APIService) MoveWalletToMain(ctx context.Context, userID, walletID stri
 }
 
 func (s *APIService) MoveWalletToMainTx(ctx context.Context, tx repository.TxStore, userID, walletID string, amountKobo domain.Kobo, idempotencyKey string) (domain.LedgerTransaction, error) {
+	// Check ownership BEFORE validating amount/eligibility so cross-user calls always return 404.
+	srcWallet, err := tx.GetWalletByID(ctx, userID, walletID)
+	if err != nil {
+		return domain.LedgerTransaction{}, err
+	}
+	if strings.TrimSpace(idempotencyKey) == "" {
+		return domain.LedgerTransaction{}, fmt.Errorf("%w: Idempotency-Key header is required", domain.ErrValidation)
+	}
 	if amountKobo <= 0 || amountKobo > domain.MaxKoboAmount {
 		return domain.LedgerTransaction{}, fmt.Errorf("%w: amount must be positive", domain.ErrInvalidAmount)
 	}
@@ -1141,12 +1163,8 @@ func (s *APIService) MoveWalletToMainTx(ctx context.Context, tx repository.TxSto
 		return domain.LedgerTransaction{}, err
 	}
 
-	srcWallet, err := tx.GetWalletByID(ctx, userID, walletID)
-	if err != nil {
-		return domain.LedgerTransaction{}, err
-	}
 	if srcWallet.WalletType == domain.WalletMain {
-		return domain.LedgerTransaction{}, fmt.Errorf("%w: source wallet must be a goal/savings wallet", domain.ErrInvalidRule)
+		return domain.LedgerTransaction{}, fmt.Errorf("%w: source wallet must be a goal/savings wallet", domain.ErrInvalidWallet)
 	}
 	if srcWallet.AvailableKobo < amountKobo {
 		return domain.LedgerTransaction{}, domain.ErrInsufficientFunds

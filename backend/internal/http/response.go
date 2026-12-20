@@ -176,7 +176,11 @@ func WriteDomainErrorCtx(ctx context.Context, w http.ResponseWriter, logger *slo
 	}
 
 	switch {
-	case errors.Is(err, domain.ErrInvalidAmount), errors.Is(err, domain.ErrInvalidRule):
+	case errors.Is(err, domain.ErrInvalidAmount),
+		errors.Is(err, domain.ErrInvalidRule),
+		errors.Is(err, domain.ErrInvalidBeneficiary),
+		errors.Is(err, domain.ErrInvalidWallet),
+		errors.Is(err, domain.ErrValidation):
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 	case errors.Is(err, domain.ErrUnauthorized):
 		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Authentication required")

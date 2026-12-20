@@ -401,12 +401,12 @@ func (t *postgresTx) UpdateBeneficiary(ctx context.Context, b domain.Beneficiary
 	err := t.tx.QueryRow(ctx, `
 		UPDATE beneficiaries
 		SET name = $1, category = $2, bank_name = $3, bank_code = $4, account_number = $5,
-		    account_name = $6, narration = $7, updated_at = NOW()
-		WHERE id = $8 AND user_id = $9
-		RETURNING id, user_id, name, category, bank_name, bank_code, account_number, account_name, narration, status, created_at, updated_at
-	`, b.Name, b.Category, b.BankName, b.BankCode, b.AccountNumber, b.AccountName, b.Narration, b.ID, b.UserID).Scan(
+		    account_name = $6, name_verified = $7, narration = $8, updated_at = NOW()
+		WHERE id = $9 AND user_id = $10
+		RETURNING id, user_id, name, category, bank_name, bank_code, account_number, account_name, name_verified, narration, status, created_at, updated_at
+	`, b.Name, b.Category, b.BankName, b.BankCode, b.AccountNumber, b.AccountName, b.NameVerified, b.Narration, b.ID, b.UserID).Scan(
 		&out.ID, &out.UserID, &out.Name, &out.Category, &out.BankName, &out.BankCode,
-		&out.AccountNumber, &out.AccountName, &out.Narration, &status, &out.CreatedAt, &out.UpdatedAt,
+		&out.AccountNumber, &out.AccountName, &out.NameVerified, &out.Narration, &status, &out.CreatedAt, &out.UpdatedAt,
 	)
 	if err != nil {
 		return domain.Beneficiary{}, mapPGError(err)

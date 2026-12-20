@@ -325,6 +325,7 @@ func (h *apiHandlers) updateBeneficiary(w http.ResponseWriter, r *http.Request) 
 		BankCode      string `json:"bank_code"`
 		AccountNumber string `json:"account_number"`
 		AccountName   string `json:"account_name"`
+		NameVerified  *bool  `json:"name_verified"`
 		Narration     string `json:"narration"`
 	}
 	if err := decodeJSONBody(w, r, &req); err != nil {
@@ -340,7 +341,7 @@ func (h *apiHandlers) updateBeneficiary(w http.ResponseWriter, r *http.Request) 
 		AccountNumber: req.AccountNumber,
 		AccountName:   req.AccountName,
 		Narration:     req.Narration,
-	})
+	}, req.NameVerified)
 	if err != nil {
 		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
 		return

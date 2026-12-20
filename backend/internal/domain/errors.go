@@ -5,6 +5,9 @@ import "errors"
 var (
 	ErrInvalidAmount                = errors.New("invalid monetary amount")
 	ErrInvalidRule                  = errors.New("invalid split rule")
+	ErrInvalidBeneficiary           = errors.New("invalid beneficiary")
+	ErrInvalidWallet                = errors.New("invalid wallet")
+	ErrValidation                   = errors.New("validation error")
 	ErrInsufficientFunds            = errors.New("insufficient funds")
 	ErrUnauthorized                 = errors.New("unauthorized")
 	ErrForbidden                    = errors.New("forbidden")
