@@ -2,63 +2,69 @@ export function HeroPreview() {
   return (
     <div className="ps-landing-laptop-wrap">
       <div className="ps-landing-laptop" aria-label="PaySplit dashboard preview using sample data">
+        <div className="ps-landing-laptop-notch" aria-hidden="true" />
         <div className="ps-landing-screen">
           <div
             style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              padding: '0.5rem 0.875rem',
-              background: '#ffffff',
-              borderBottom: '1px solid var(--color-gray-150)',
-              fontSize: '0.75rem',
-            }}
-          >
-            <span style={{ fontWeight: 700, color: 'var(--color-blue-850)' }}>Paysplit</span>
-            <span
-              style={{
-                background: 'var(--color-blue-50)',
-                color: 'var(--color-blue-800)',
-                padding: '0.125rem 0.5rem',
-                borderRadius: '9999px',
-                fontWeight: 600,
-                fontSize: '0.6875rem',
-              }}
-            >
-              Sample data
-            </span>
-          </div>
-
-          <div
-            style={{
-              background: 'linear-gradient(135deg, #000000 0%, #0f324a 100%)',
+              background: 'linear-gradient(135deg, #070b10 0%, #0f324a 100%)',
               color: '#ffffff',
-              padding: '0.875rem 1rem',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: '0.75rem',
-              flexWrap: 'wrap',
+              padding: '0.875rem 1rem 1rem',
+              display: 'grid',
+              gap: '0.625rem',
             }}
           >
-            <div>
-              <div style={{ fontSize: '0.9375rem', fontWeight: 700 }}>Welcome back, Ada!</div>
-              <div style={{ fontSize: '0.6875rem', color: '#c2e5fc', marginTop: '0.15rem' }}>
-                Salary received: ₦850,000 · Allocated: ₦612,500
-              </div>
-            </div>
-            <span
+            <div
               style={{
-                fontSize: '0.6875rem',
-                fontWeight: 600,
-                padding: '0.2rem 0.5rem',
-                borderRadius: '6px',
-                background: 'rgba(51, 167, 245, 0.2)',
-                color: '#e0f2fe',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '0.5rem',
+                fontSize: '0.75rem',
               }}
             >
-              4 active rules
-            </span>
+              <span style={{ fontWeight: 700, color: '#ffffff', letterSpacing: '-0.01em' }}>Paysplit</span>
+              <span
+                style={{
+                  background: 'rgba(255, 255, 255, 0.1)',
+                  color: '#cbd5e1',
+                  padding: '0.125rem 0.5rem',
+                  borderRadius: '9999px',
+                  fontWeight: 500,
+                  fontSize: '0.625rem',
+                }}
+              >
+                Sample data
+              </span>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '0.75rem',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: '0.9375rem', fontWeight: 700 }}>Welcome back, Ada!</div>
+                <div style={{ fontSize: '0.6875rem', color: '#c2e5fc', marginTop: '0.15rem' }}>
+                  Salary received: ₦850,000 · Allocated: ₦612,500
+                </div>
+              </div>
+              <span
+                style={{
+                  fontSize: '0.6875rem',
+                  fontWeight: 600,
+                  padding: '0.2rem 0.5rem',
+                  borderRadius: '6px',
+                  background: 'rgba(51, 167, 245, 0.2)',
+                  color: '#e0f2fe',
+                }}
+              >
+                4 active rules
+              </span>
+            </div>
           </div>
 
           <div style={{ padding: '0.875rem', display: 'grid', gap: '0.75rem' }}>
