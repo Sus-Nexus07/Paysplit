@@ -134,8 +134,8 @@ For production deployment steps (Supabase RLS/auth URLs, Render, Vercel CSP, Mon
 
 1. **Why are balances stored in integer kobo instead of Naira decimals?**  
    Floating-point arithmetic introduces rounding drift. Integer `int64` kobo and basis points keep every ledger entry exact and auditable.
-2. **Can `ENABLE_MANUAL_KYC_REVIEW` or `ENABLE_SIMULATED_PAYINS` be enabled with real money?**  
-   No. Startup config validation rejects both flags whenever the payment provider is configured for `live` mode.
+2. **Can `ENABLE_MANUAL_KYC_REVIEW`, `ENABLE_SIMULATED_PAYINS`, or `ALLOW_UNVERIFIED_BENEFICIARY_NAMES` be enabled with real money?**  
+   No. Startup config validation rejects all three flags whenever the payment provider is configured for `live` mode.
 3. **What happens if a salary deposit triggers a payout while the bank provider times out?**  
    Transfers stay in `pending`/`processing` with funds reserved and are reconciled by polling (`GET` transfer status) before any retry—never blindly retried or marked failed prematurely.
 
