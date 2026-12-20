@@ -8,6 +8,7 @@ import type {
   AdminUserDetail,
   AdminUserSummary,
   AllocationPlan,
+  ApiStatusResponse,
   BankInfo,
   Beneficiary,
   BeneficiaryCreateRequest,
@@ -151,6 +152,11 @@ export class PaySplitApiClient {
     }
 
     return normalizeNullLists(parsed.data)
+  }
+
+  // Status
+  getStatus() {
+    return this.request<ApiStatusResponse>('GET', '/api/v1/status')
   }
 
   // Profile & Onboarding

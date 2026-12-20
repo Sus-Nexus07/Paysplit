@@ -74,6 +74,7 @@ export function ReceiptPage() {
                 return <StatusBadge label={disp.label} tone={disp.tone} />
               })()}
               {receipt.is_simulated ? <StatusBadge label="Simulated (sandbox)" tone="warning" /> : null}
+              {receipt.unverified_name ? <StatusBadge label="Unverified name (sandbox)" tone="warning" /> : null}
             </div>
           </div>
 

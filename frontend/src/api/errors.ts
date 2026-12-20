@@ -74,6 +74,13 @@ export function mapApiError(err: unknown): MappedApiError {
           message: 'Verification is temporarily unavailable. Your account is safe—please try again shortly.',
           isRetryable: true,
         }
+      case 'BENEFICIARY_LOOKUP_UNAVAILABLE':
+        return {
+          code: err.code,
+          status: err.status,
+          message: 'Bank account verification is temporarily unavailable. Please try again shortly.',
+          isRetryable: true,
+        }
       case 'IDENTITY_REQUIRED':
         return {
           code: err.code,

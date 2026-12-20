@@ -15,6 +15,11 @@ const FOCUSABLE_SELECTOR =
 export function Modal({ open, title, subtitle, onClose, children, variant = 'modal' }: ModalProps) {
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
+
+  useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
 
   useEffect(() => {
     if (!open) return
@@ -32,7 +37,7 @@ export function Modal({ open, title, subtitle, onClose, children, variant = 'mod
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault()
-        onClose()
+        onCloseRef.current()
         return
       }
       if (e.key === 'Tab' && dialogRef.current) {
@@ -59,7 +64,7 @@ export function Modal({ open, title, subtitle, onClose, children, variant = 'mod
       window.removeEventListener('keydown', onKeyDown)
       previouslyFocused?.focus()
     }
-  }, [open, onClose])
+  }, [open])
 
   if (!open) return null
 

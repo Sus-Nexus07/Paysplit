@@ -170,7 +170,12 @@ export function BeneficiaryDetailPage() {
               </div>
               <div>
                 <dt className="ps-field-hint">Account Name</dt>
-                <dd style={{ margin: 0, fontWeight: 600 }}>{beneficiary.account_name || beneficiary.name}</dd>
+                <dd style={{ margin: 0, fontWeight: 600, display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span>{beneficiary.account_name || beneficiary.name}</span>
+                  {beneficiary.name_verified === false ? (
+                    <StatusBadge label="Unverified name (sandbox)" tone="warning" />
+                  ) : null}
+                </dd>
               </div>
               <div>
                 <dt className="ps-field-hint">Bank Name</dt>

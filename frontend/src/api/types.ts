@@ -124,6 +124,7 @@ export interface Beneficiary {
   bank_code: string
   account_number_masked: string
   account_name: string
+  name_verified?: boolean
   narration: string
   status: string
   created_at: string
@@ -198,6 +199,7 @@ export interface BeneficiaryCreateRequest {
   bank_code: string
   account_number: string
   account_name?: string
+  name_verified?: boolean
   narration?: string
 }
 
@@ -256,6 +258,7 @@ export interface TransactionReceipt {
   source: string
   is_simulated: boolean
   destination?: string
+  unverified_name?: boolean
   rule_name?: string
   pay_cycle_id?: string
   provider_reference?: string
@@ -477,4 +480,18 @@ export interface PendingKYCVerification {
   FailureReason: string
   CreatedAt: string
   UpdatedAt: string
+}
+
+export interface ApiStatusMode {
+  payment_env: 'sandbox' | 'live'
+  manual_kyc_review: boolean
+  simulated_payins: boolean
+  allow_unverified_beneficiary_names: boolean
+}
+
+export interface ApiStatusResponse {
+  api_version: string
+  currency: string
+  unit: string
+  mode?: ApiStatusMode
 }

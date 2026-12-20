@@ -44,6 +44,8 @@ export function BeneficiariesPage() {
   const [narration, setNarration] = useState('')
   const [lookingUp, setLookingUp] = useState(false)
   const [lookupError, setLookupError] = useState<string | null>(null)
+  const [allowUnverifiedNames, setAllowUnverifiedNames] = useState(false)
+  const [manualNameFallback, setManualNameFallback] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
 
@@ -91,6 +93,15 @@ export function BeneficiariesPage() {
         }
       })
 
+    apiClient
+      .getStatus()
+      .then((st) => {
+        if (active) {
+          setAllowUnverifiedNames(Boolean(st.mode?.allow_unverified_beneficiary_names))
+        }
+      })
+      .catch(() => {})
+
     return () => {
       active = false
     }
@@ -99,6 +110,7 @@ export function BeneficiariesPage() {
   async function handleLookup() {
     setLookupError(null)
     setResolvedName('')
+    setManualNameFallback(false)
     if (!bankCode) {
       setLookupError('Select a bank first.')
       return
@@ -115,7 +127,13 @@ export function BeneficiariesPage() {
         setDisplayName(res.account_name)
       }
     } catch (err) {
-      setLookupError(mapApiError(err).message)
+      const mapped = mapApiError(err)
+      if (allowUnverifiedNames && (mapped.code === 'BENEFICIARY_LOOKUP_UNAVAILABLE' || mapped.code === 'PROVIDER_NOT_CONFIGURED')) {
+        setManualNameFallback(true)
+        setLookupError('Account lookup is temporarily unavailable in sandbox. Enter the recipient name manually below.')
+      } else {
+        setLookupError(mapped.message)
+      }
     } finally {
       setLookingUp(false)
     }
@@ -148,6 +166,7 @@ export function BeneficiariesPage() {
         bank_code: selectedBank.code,
         account_number: accountNumber.trim(),
         account_name: resolvedName || displayName.trim(),
+        name_verified: resolvedName ? true : !manualNameFallback,
         narration: narration.trim() || undefined,
       })
       setBeneficiaries((prev) => [created, ...prev])
@@ -155,6 +174,7 @@ export function BeneficiariesPage() {
       setBankCode('')
       setAccountNumber('')
       setResolvedName('')
+      setManualNameFallback(false)
       setDisplayName('')
       setNarration('')
       showToast(`Beneficiary "${created.name}" added.`, 'success')
@@ -172,7 +192,12 @@ export function BeneficiariesPage() {
     {
       key: 'name',
       header: 'Recipient',
-      render: (b) => <strong style={{ color: 'var(--color-blue-850)' }}>{b.name}</strong>,
+      render: (b) => (
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <strong style={{ color: 'var(--color-blue-850)' }}>{b.name}</strong>
+          {b.name_verified === false ? <StatusBadge label="Unverified name (sandbox)" tone="warning" /> : null}
+        </div>
+      ),
     },
     {
       key: 'bank',
