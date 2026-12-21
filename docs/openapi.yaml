@@ -413,6 +413,12 @@ paths:
       responses:
         '200': { description: Virtual salary account with primary fields and accounts[] list }
         '404': { description: Not yet provisioned }
+  /api/v1/me/export:
+    get:
+      summary: Export authenticated user's own data as JSON (profile, wallets, masked beneficiaries, rules, executions, transactions)
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Ownership-scoped user data export JSON }
   /api/v1/banks:
     get:
       summary: List supported Nigerian banks (cached)
