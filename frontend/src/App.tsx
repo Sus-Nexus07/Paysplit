@@ -23,12 +23,16 @@ import { SettingsPage } from './pages/settings/SettingsPage'
 import { SplitExecutionDetailPage } from './pages/splits/SplitExecutionDetailPage'
 import { SplitsPage } from './pages/splits/SplitsPage'
 import { ReceiptPage } from './pages/transactions/ReceiptPage'
+import { StatementPage } from './pages/transactions/StatementPage'
 import { TransactionsPage } from './pages/transactions/TransactionsPage'
 import { WalletDetailPage } from './pages/wallets/WalletDetailPage'
 import { WalletsPage } from './pages/wallets/WalletsPage'
 import { AdminRoute, ProtectedRoute, PublicOnlyRoute, UnverifiedRoute } from './routes/guards'
 
 const LandingPage = lazy(() => import('./pages/LandingPage'))
+const AboutPage = lazy(() => import('./pages/public/AboutPage').then((m) => ({ default: m.AboutPage })))
+const BlogPage = lazy(() => import('./pages/public/BlogPage').then((m) => ({ default: m.BlogPage })))
+const ContactPage = lazy(() => import('./pages/public/ContactPage').then((m) => ({ default: m.ContactPage })))
 
 function RouteErrorShell() {
   const location = useLocation()
@@ -52,6 +56,30 @@ export function App() {
                   element={
                     <Suspense fallback={<div role="status" aria-live="polite" style={{ padding: '2rem' }}>Loading...</div>}>
                       <LandingPage />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="/about"
+                  element={
+                    <Suspense fallback={<div role="status" aria-live="polite" style={{ padding: '2rem' }}>Loading...</div>}>
+                      <AboutPage />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="/blog"
+                  element={
+                    <Suspense fallback={<div role="status" aria-live="polite" style={{ padding: '2rem' }}>Loading...</div>}>
+                      <BlogPage />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="/contact"
+                  element={
+                    <Suspense fallback={<div role="status" aria-live="polite" style={{ padding: '2rem' }}>Loading...</div>}>
+                      <ContactPage />
                     </Suspense>
                   }
                 />
@@ -82,6 +110,7 @@ export function App() {
               <Route path="/splits" element={<SplitsPage />} />
               <Route path="/splits/:id" element={<SplitExecutionDetailPage />} />
               <Route path="/transactions" element={<TransactionsPage />} />
+              <Route path="/statement" element={<StatementPage />} />
               <Route path="/receipts/:id" element={<ReceiptPage />} />
               <Route path="/notifications" element={<NotificationsPage />} />
               <Route path="/settings" element={<SettingsPage />} />

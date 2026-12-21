@@ -88,6 +88,55 @@ func (h *apiHandlers) patchMyProfile(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, profileDTO(profile))
 }
 
+func (h *apiHandlers) exportMyData(w http.ResponseWriter, r *http.Request) {
+	u, _ := UserFromContext(r.Context())
+	profile, collAcct, err := h.svc.GetOrCreateMe(r.Context(), u.UserID, u.Email)
+	if err != nil {
+		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
+		return
+	}
+	wallets, err := h.svc.ListWallets(r.Context(), u.UserID)
+	if err != nil {
+		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
+		return
+	}
+	bs, err := h.svc.ListBeneficiaries(r.Context(), u.UserID)
+	if err != nil {
+		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
+		return
+	}
+	benDTOs := make([]map[string]any, 0, len(bs))
+	for _, b := range bs {
+		benDTOs = append(benDTOs, beneficiaryDTO(b))
+	}
+	rules, err := h.svc.ListSplitRules(r.Context(), u.UserID, "")
+	if err != nil {
+		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
+		return
+	}
+	executions, err := h.svc.ListExecutions(r.Context(), u.UserID, 500, 0)
+	if err != nil {
+		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
+		return
+	}
+	txs, _, err := h.svc.ListTransactions(r.Context(), u.UserID, repository.TransactionFilter{Limit: 1000, Offset: 0})
+	if err != nil {
+		WriteDomainErrorCtx(r.Context(), w, h.logger, err)
+		return
+	}
+	w.Header().Set("Content-Disposition", `attachment; filename="paysplit-user-export.json"`)
+	WriteJSON(w, http.StatusOK, map[string]any{
+		"exported_at":    time.Now().UTC().Format(time.RFC3339),
+		"profile":        profileDTO(profile),
+		"salary_account": collAcct,
+		"wallets":        wallets,
+		"beneficiaries":  benDTOs,
+		"split_rules":    rules,
+		"executions":     executions,
+		"transactions":   txs,
+	})
+}
+
 func (h *apiHandlers) getDashboard(w http.ResponseWriter, r *http.Request) {
 	u, _ := UserFromContext(r.Context())
 	data, err := h.svc.GetDashboard(r.Context(), u.UserID)

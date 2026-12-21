@@ -141,9 +141,14 @@ export function TransactionsPage() {
       title="Transactions"
       breadcrumbs={[{ label: 'Dashboard', to: '/dashboard' }, { label: 'Transactions' }]}
       headerActions={
-        <Button variant="primary" loading={downloadingCsv} onClick={() => void handleDownloadCsv()}>
-          Export Statement CSV
-        </Button>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <Link to="/statement" className="ps-btn ps-btn-outline ps-btn-md">
+            Printable Statement (PDF)
+          </Link>
+          <Button variant="primary" loading={downloadingCsv} onClick={() => void handleDownloadCsv()}>
+            Export Statement CSV
+          </Button>
+        </div>
       }
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>

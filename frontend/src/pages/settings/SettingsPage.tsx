@@ -34,6 +34,7 @@ export function SettingsPage() {
   const [loading, setLoading] = useState(true)
   const [savingProfile, setSavingProfile] = useState(false)
   const [savingPrefs, setSavingPrefs] = useState(false)
+  const [exportingData, setExportingData] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [signOutOpen, setSignOutOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
@@ -124,6 +125,27 @@ export function SettingsPage() {
     }
   }
 
+  async function handleExportData() {
+    setExportingData(true)
+    try {
+      const payload = await apiClient.exportUserData()
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'paysplit-user-export.json'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      showToast('Account data exported as JSON.', 'success')
+    } catch (err) {
+      showToast(mapApiError(err).message, 'error')
+    } finally {
+      setExportingData(false)
+    }
+  }
+
   async function handleConfirmSignOut() {
     setSigningOut(true)
     try {
@@ -155,7 +177,7 @@ export function SettingsPage() {
           </Button>
         </div>
       ) : me ? (
-        <div style={{ display: 'grid', gap: '1.25rem', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))' }}>
+        <div style={{ display: 'grid', gap: '1.25rem', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))' }}>
           <aside style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <section className="ps-card" style={{ background: 'var(--color-blue-50)' }} aria-label="Account summary">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
@@ -178,6 +200,16 @@ export function SettingsPage() {
                   Salary Account
                 </Link>
               </div>
+            </section>
+
+            <section className="ps-card" aria-label="Data privacy and export">
+              <h2 style={{ margin: '0 0 0.5rem', fontSize: '1.0625rem', color: 'var(--color-blue-850)' }}>Your Data</h2>
+              <p className="ps-field-hint" style={{ margin: '0 0 1rem' }}>
+                Download a JSON copy of your profile, wallets, masked beneficiaries, split rules, executions, and transactions.
+              </p>
+              <Button variant="outline" loading={exportingData} onClick={() => void handleExportData()}>
+                Export My Data (JSON)
+              </Button>
             </section>
 
             <section className="ps-card" aria-label="Session security">
@@ -230,9 +262,12 @@ export function SettingsPage() {
             </form>
 
             <form className="ps-card" onSubmit={(e) => void savePreferences(e)} aria-label="Notification preferences">
-              <h2 style={{ margin: '0 0 1rem', fontSize: '1.125rem', color: 'var(--color-blue-850)' }}>
+              <h2 style={{ margin: '0 0 0.35rem', fontSize: '1.125rem', color: 'var(--color-blue-850)' }}>
                 Notification Preferences
               </h2>
+              <p className="ps-field-hint" style={{ margin: '0 0 1rem' }}>
+                Mandatory security, verification, compliance, and service notices always send. Manage optional alerts below.
+              </p>
               <div style={{ display: 'grid', gap: '0.75rem' }}>
                 <PrefCheckbox
                   label="Enable email notifications"

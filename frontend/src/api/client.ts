@@ -175,6 +175,9 @@ export class PaySplitApiClient {
   getMySalaryAccount() {
     return this.request<SalaryAccount>('GET', '/api/v1/me/salary-account')
   }
+  exportUserData() {
+    return this.request<Record<string, unknown>>('GET', '/api/v1/me/export')
+  }
 
   // Dashboard
   getDashboard() {

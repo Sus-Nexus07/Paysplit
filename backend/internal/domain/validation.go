@@ -75,13 +75,21 @@ func MaskAccountNumber(acct string) string {
 
 // ComputeNextExpectedDate computes the next occurrence of expectedDay (1..31)
 // with month-end fallback when a month has fewer days (FR-08).
+var lagosLoc = func() *time.Location {
+	loc, err := time.LoadLocation("Africa/Lagos")
+	if err != nil {
+		return time.FixedZone("WAT", 3600)
+	}
+	return loc
+}()
+
 func ComputeNextExpectedDate(expectedDay int, now time.Time) *time.Time {
 	if expectedDay < 1 || expectedDay > 31 {
 		return nil
 	}
-	utcNow := now.UTC()
-	candidate := clampedMonthDay(utcNow.Year(), utcNow.Month(), expectedDay)
-	today := time.Date(utcNow.Year(), utcNow.Month(), utcNow.Day(), 0, 0, 0, 0, time.UTC)
+	lagosNow := now.In(lagosLoc)
+	candidate := clampedMonthDay(lagosNow.Year(), lagosNow.Month(), expectedDay)
+	today := time.Date(lagosNow.Year(), lagosNow.Month(), lagosNow.Day(), 0, 0, 0, 0, lagosLoc)
 	if candidate.Before(today) {
 		nextMonth := today.AddDate(0, 1, 0)
 		candidate = clampedMonthDay(nextMonth.Year(), nextMonth.Month(), expectedDay)
@@ -90,9 +98,9 @@ func ComputeNextExpectedDate(expectedDay int, now time.Time) *time.Time {
 }
 
 func clampedMonthDay(year int, month time.Month, day int) time.Time {
-	lastDay := time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day()
+	lastDay := time.Date(year, month+1, 0, 0, 0, 0, 0, lagosLoc).Day()
 	if day > lastDay {
 		day = lastDay
 	}
-	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	return time.Date(year, month, day, 0, 0, 0, 0, lagosLoc)
 }
