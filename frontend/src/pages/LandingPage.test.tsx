@@ -27,7 +27,7 @@ function makeAuth(authenticated: boolean): AuthContextValue {
 }
 
 describe('LandingPage', () => {
-  it('renders marketing hero, landmarks, sample preview, and Login/Get Started when unauthenticated', () => {
+  it('renders marketing hero, landmarks, laptop mockup, and Login/Get Started when unauthenticated', () => {
     render(
       <AuthContext.Provider value={makeAuth(false)}>
         <MemoryRouter>
@@ -39,10 +39,12 @@ describe('LandingPage', () => {
     expect(screen.getByRole('heading', { level: 1, name: /automate salary partitions/i })).toBeInTheDocument()
     expect(screen.getByRole('navigation', { name: 'Primary' })).toBeInTheDocument()
     expect(screen.getByRole('main')).toBeInTheDocument()
-    expect(screen.getByRole('contentinfo')).toBeInTheDocument()
-    expect(screen.getByText('Sample data')).toBeInTheDocument()
-    expect(screen.getByLabelText('App Store — Coming soon')).toBeInTheDocument()
-    expect(screen.getByLabelText('Google Play — Coming soon')).toBeInTheDocument()
+    expect(screen.getByAltText('Illustration of the PaySplit dashboard, sample data')).toBeInTheDocument()
+    expect(screen.getByLabelText('App Store coming soon')).toBeInTheDocument()
+    expect(screen.getByLabelText('Google Play coming soon')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'About PaySplit' })).toHaveAttribute('href', '/about')
+    expect(screen.getByRole('link', { name: 'Blog' })).toHaveAttribute('href', '/blog')
+    expect(screen.getByRole('link', { name: 'Contact' })).toHaveAttribute('href', '/contact')
 
     const loginLinks = screen.getAllByRole('link', { name: /Login/i })
     expect(loginLinks.some((l) => l.getAttribute('href') === '/signin')).toBe(true)
