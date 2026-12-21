@@ -122,25 +122,25 @@ export function AdminUserDetailPage() {
 
           {tab === 'profile' ? (
             <section className="ps-card">
-              <dl style={{ margin: 0, display: 'grid', gap: '0.5rem' }}>
+              <div style={{ margin: 0, display: 'grid', gap: '0.5rem' }}>
                 <div><strong>Email:</strong> {detail.profile.email}</div>
                 <div><strong>Phone:</strong> {detail.profile.phone || '—'}</div>
                 <div><strong>Country:</strong> {detail.profile.country || '—'}</div>
                 <div><strong>Role:</strong> {detail.profile.role}</div>
                 <div><strong>KYC Status:</strong> {detail.profile.kyc_display_status || detail.profile.kyc_status}</div>
-              </dl>
+              </div>
             </section>
           ) : null}
 
           {tab === 'salary-account' ? (
             <section className="ps-card">
               {detail.salary_account ? (
-                <dl style={{ margin: 0, display: 'grid', gap: '0.5rem' }}>
+                <div style={{ margin: 0, display: 'grid', gap: '0.5rem' }}>
                   <div><strong>Bank:</strong> {detail.salary_account.bank_name}</div>
                   <div><strong>Account Number:</strong> {detail.salary_account.account_number}</div>
                   <div><strong>Account Name:</strong> {detail.salary_account.account_name}</div>
                   <div><strong>Status:</strong> {detail.salary_account.status}</div>
-                </dl>
+                </div>
               ) : (
                 <p className="ps-field-hint" style={{ margin: 0 }}>No salary account provisioned yet.</p>
               )}

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
+import { PaySplitLogo } from '../landing/PublicHeader'
 
 export interface AuthLayoutProps {
   title: string
@@ -15,12 +16,12 @@ export function AuthLayout({ title, subtitle, children, footer }: AuthLayoutProp
         minHeight: '100vh',
         display: 'flex',
         flexDirection: 'column',
-        background: 'var(--color-surface-page)',
+        background: '#ffffff',
       }}
     >
       <header
         style={{
-          background: 'var(--color-surface-card)',
+          background: '#ffffff',
           borderBottom: '1px solid var(--color-gray-150)',
           height: '64px',
           display: 'flex',
@@ -28,24 +29,8 @@ export function AuthLayout({ title, subtitle, children, footer }: AuthLayoutProp
           padding: '0 1.5rem',
         }}
       >
-        <Link to="/signin" className="ps-brand">
-          <span
-            aria-hidden="true"
-            style={{
-              width: '28px',
-              height: '28px',
-              borderRadius: '9999px',
-              background: 'linear-gradient(135deg, #33A7F5 0%, #1F6493 100%)',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#fff',
-              fontSize: '0.875rem',
-              fontWeight: 800,
-            }}
-          >
-            P
-          </span>
+        <Link to="/" className="ps-brand">
+          <PaySplitLogo size={26} />
           <span>Paysplit</span>
         </Link>
       </header>
@@ -61,11 +46,10 @@ export function AuthLayout({ title, subtitle, children, footer }: AuthLayoutProp
         }}
       >
         <div
-          className="ps-card"
           style={{
             width: '100%',
-            maxWidth: '440px',
-            padding: '2rem',
+            maxWidth: '400px',
+            padding: '1rem',
           }}
         >
           <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
@@ -85,17 +69,17 @@ export function AuthLayout({ title, subtitle, children, footer }: AuthLayoutProp
         style={{
           padding: '1rem 1.5rem',
           borderTop: '1px solid var(--color-gray-150)',
-          background: 'var(--color-surface-card)',
+          background: '#ffffff',
           display: 'flex',
           justifyContent: 'space-between',
           flexWrap: 'wrap',
           gap: '0.5rem',
           fontSize: '0.8125rem',
-          color: 'var(--color-gray-600)',
+          color: 'var(--color-gray-700)',
         }}
       >
-        <span>Paysplit</span>
-        <span>Automated salary partitioning</span>
+        <span>Paysplit 2026</span>
+        <span>Automated salary partitioning (Sandbox)</span>
       </footer>
     </div>
   )

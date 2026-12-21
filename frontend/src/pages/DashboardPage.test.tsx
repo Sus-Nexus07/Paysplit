@@ -148,8 +148,8 @@ describe('DashboardPage & AppShell null list resilience', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText(/Welcome back, New!/)).toBeInTheDocument()
+      expect(screen.getByText(/Good Afternoon, New!/)).toBeInTheDocument()
     })
-    expect(screen.getByText(/No goal wallets yet/)).toBeInTheDocument()
+    expect(screen.getByText(/No wallet yet/)).toBeInTheDocument()
   })
 })

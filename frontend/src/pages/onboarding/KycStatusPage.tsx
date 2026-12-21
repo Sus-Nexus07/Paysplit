@@ -307,7 +307,7 @@ export function KycStatusPage() {
                   <span className="ps-label" style={{ display: 'block', marginBottom: '0.375rem' }}>
                     Select Identity Verification Method
                   </span>
-                  <div style={{ display: 'flex', gap: '0.5rem' }} role="radiogroup" aria-label="Identity type">
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }} role="radiogroup" aria-label="Identity type">
                     <Button
                       variant={idType === 'BVN' ? 'primary' : 'outline'}
                       size="sm"
